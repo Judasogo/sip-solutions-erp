@@ -168,7 +168,7 @@ class MainNavigationScreen extends StatefulWidget {
 
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
-  String _perfilActivo = 'Administrador'; // 'Administrador' o 'Empleado'
+  String _perfilActivo = 'Administrador';
   int _refreshTick = 0;
 
   void _cambiarPerfil(String nuevoPerfil) {
@@ -747,7 +747,7 @@ class _VentasScreenState extends State<VentasScreen> {
 
     try {
       final db = await DatabaseHelper.instance.database;
-      double totalVenta = _cantidad * _precioUnitario;
+      final double totalVenta = _cantidad * _precioUnitario;
 
       await db.transaction((txn) async {
         await txn.insert('movimientos', {
@@ -760,16 +760,16 @@ class _VentasScreenState extends State<VentasScreen> {
           'fecha': DateTime.now().toIso8601String(),
         });
 
-        final List> productoCursor = await txn.query(
+        final List> filasProducto = await txn.query(
           'productos',
           where: 'id = ?',
           whereArgs: [_productoId],
           limit: 1,
         );
 
-        if (productoCursor.isNotEmpty) {
-          int stockActual = productoCursor.first['stock'] as int;
-          int nuevoStock = (stockActual - _cantidad) < 0 ? 0 : (stockActual - _cantidad);
+        if (filasProducto.isNotEmpty) {
+          final int stockActual = (filasProducto.first['stock'] as int?) ?? 0;
+          final int nuevoStock = (stockActual - _cantidad) < 0 ? 0 : (stockActual - _cantidad);
           await txn.update(
             'productos',
             {'stock': nuevoStock},
@@ -913,14 +913,14 @@ class _StockScreenState extends State<StockScreen> {
               itemCount: filtrados.length,
               itemBuilder: (context, index) {
                 final prod = filtrados[index];
-                int stock = prod['stock'] as int;
-                bool bajoStock = stock <= 3;
+                final int stock = (prod['stock'] as int?) ?? 0;
+                final bool bajoStock = stock <= 3;
 
                 return Card(
                   color: const Color(0xFF1E293B),
                   margin: const EdgeInsets.only(bottom: 10),
                   child: ListTile(
-                    title: Text(prod['nombre'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                    title: Text(prod['nombre'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
                     subtitle: Text('PVP: €${prod['precio_pvp']} | Colab: €${prod['precio_colaborador']}'),
                     trailing: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
