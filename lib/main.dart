@@ -117,7 +117,6 @@ class DatabaseHelper {
 
   Future<int> insertContacto(Map<String, dynamic> row) async {
     final db = await instance.database;
-    // Asegura compatibilidad si la tabla ya tenía la columna 'rol'
     final columns = await db.rawQuery('PRAGMA table_info(clientes)');
     final hasRol = columns.any((col) => col['name'] == 'rol');
     final data = Map<String, dynamic>.from(row);
@@ -170,15 +169,19 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _selectedIndex = 0;
   String _perfilActivo = 'Administrador'; // 'Administrador' o 'Empleado'
+  int _refreshTick = 0;
 
   void _cambiarPerfil(String nuevoPerfil) {
     setState(() {
       _perfilActivo = nuevoPerfil;
-      // Si el empleado estaba en una pestaña exclusiva de admin, volver a Inicio
       if (_perfilActivo == 'Empleado' && _selectedIndex > 2) {
         _selectedIndex = 0;
       }
     });
+  }
+
+  void _notificarCambio() {
+    setState(() => _refreshTick++);
   }
 
   @override
@@ -187,17 +190,25 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
 
     final List<Widget> pages = esAdmin
         ? [
-            DashboardScreen(perfilActivo: _perfilActivo, onCambiarPerfil: _cambiarPerfil),
-            const VentasScreen(),
-            const StockScreen(),
+            DashboardScreen(
+              key: ValueKey('dash_$_refreshTick'),
+              perfilActivo: _perfilActivo,
+              onCambiarPerfil: _cambiarPerfil,
+            ),
+            VentasScreen(onChanged: _notificarCambio),
+            StockScreen(key: ValueKey('stock_$_refreshTick')),
             const CobrosScreen(),
             const KardexScreen(),
             const AgendaComercialScreen(),
           ]
         : [
-            DashboardScreen(perfilActivo: _perfilActivo, onCambiarPerfil: _cambiarPerfil),
-            const VentasScreen(),
-            const StockScreen(),
+            DashboardScreen(
+              key: ValueKey('dash_emp_$_refreshTick'),
+              perfilActivo: _perfilActivo,
+              onCambiarPerfil: _cambiarPerfil,
+            ),
+            VentasScreen(onChanged: _notificarCambio),
+            StockScreen(key: ValueKey('stock_emp_$_refreshTick')),
           ];
 
     final List<BottomNavigationBarItem> navItems = esAdmin
@@ -249,7 +260,6 @@ class DashboardScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        // Cabecera con selector de Perfil activo (separado de Clientes)
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -715,24 +725,224 @@ class _AgendaComercialScreenState extends State<AgendaComercialScreen> {
   }
 }
 
-class VentasScreen extends StatelessWidget {
-  const VentasScreen({super.key});
+class VentasScreen extends StatefulWidget {
+  final VoidCallback onChanged;
+  const VentasScreen({super.key, required this.onChanged});
+
+  @override
+  State<VentasScreen> createState() => _VentasScreenState();
+}
+
+class _VentasScreenState extends State<VentasScreen> {
+  final _formKey = GlobalKey<FormState>();
+  String _nombreCliente = '';
+  int _productoId = 1;
+  int _cantidad = 1;
+  double _precioUnitario = 10.0;
+  bool _procesando = false;
+
+  Future<void> _registrarVenta() async {
+    if (!_formKey.currentState!.validate() || _procesando) return;
+    setState(() => _procesando = true);
+
+    try {
+      final db = await DatabaseHelper.instance.database;
+      double totalVenta = _cantidad * _precioUnitario;
+
+      await db.transaction((txn) async {
+        await txn.insert('movimientos', {
+          'tipo': 'VENTA',
+          'producto_id': _productoId,
+          'contacto_id': null,
+          'cantidad': _cantidad,
+          'total': totalVenta,
+          'estado_pago': 'Pagado',
+          'fecha': DateTime.now().toIso8601String(),
+        });
+
+        final List> productoCursor = await txn.query(
+          'productos',
+          where: 'id = ?',
+          whereArgs: [_productoId],
+          limit: 1,
+        );
+
+        if (productoCursor.isNotEmpty) {
+          int stockActual = productoCursor.first['stock'] as int;
+          int nuevoStock = (stockActual - _cantidad) < 0 ? 0 : (stockActual - _cantidad);
+          await txn.update(
+            'productos',
+            {'stock': nuevoStock},
+            where: 'id = ?',
+            whereArgs: [_productoId],
+          );
+        }
+      });
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Venta registrada y stock actualizado con éxito.')),
+      );
+      widget.onChanged();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error al registrar venta: $e'), backgroundColor: Colors.red),
+      );
+    } finally {
+      if (mounted) setState(() => _procesando = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
-      child: Text('Módulo de Ventas', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+    return Scaffold(
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(16.0),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Nueva Venta Operativa',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'Nombre del Cliente'),
+                onChanged: (val) => _nombreCliente = val,
+                validator: (val) => val == null || val.isEmpty ? 'Campo requerido' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'ID Producto'),
+                keyboardType: TextInputType.number,
+                initialValue: '1',
+                onChanged: (val) => _productoId = int.tryParse(val) ?? 1,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'Cantidad'),
+                keyboardType: TextInputType.number,
+                initialValue: '1',
+                onChanged: (val) => _cantidad = int.tryParse(val) ?? 1,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                decoration: const InputDecoration(labelText: 'Precio Unitario (€)'),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                initialValue: '10.00',
+                onChanged: (val) => _precioUnitario = double.tryParse(val) ?? 0.0,
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                  ),
+                  onPressed: _procesando ? null : _registrarVenta,
+                  child: _procesando
+                      ? const CircularProgressIndicator(color: Colors.white)
+                      : const Text(
+                          'Confirmar Venta y Descontar Stock',
+                          style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
 
-class StockScreen extends StatelessWidget {
+class StockScreen extends StatefulWidget {
   const StockScreen({super.key});
 
   @override
+  State<StockScreen> createState() => _StockScreenState();
+}
+
+class _StockScreenState extends State<StockScreen> {
+  String _busqueda = '';
+  List> _productos = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarStock();
+  }
+
+  Future<void> _cargarStock() async {
+    final prods = await DatabaseHelper.instance.getProductos();
+    if (!mounted) return;
+    setState(() => _productos = prods);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return const Center(
-      child: Text('Módulo de Stock e Inventario', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+    final filtrados = _productos.where((prod) {
+      final nombre = (prod['nombre'] ?? '').toString().toLowerCase();
+      return nombre.contains(_busqueda.toLowerCase());
+    }).toList();
+
+    return Padding(
+      padding: const EdgeInsets.all(16.0),
+      child: Column(
+        children: [
+          TextField(
+            onChanged: (val) => setState(() => _busqueda = val),
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search),
+              hintText: 'Buscar producto por nombre...',
+              filled: true,
+              fillColor: const Color(0xFF1E293B),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Expanded(
+            child: ListView.builder(
+              itemCount: filtrados.length,
+              itemBuilder: (context, index) {
+                final prod = filtrados[index];
+                int stock = prod['stock'] as int;
+                bool bajoStock = stock <= 3;
+
+                return Card(
+                  color: const Color(0xFF1E293B),
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    title: Text(prod['nombre'], style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text('PVP: €${prod['precio_pvp']} | Colab: €${prod['precio_colaborador']}'),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: bajoStock ? Colors.red.withOpacity(0.2) : Colors.green.withOpacity(0.2),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        '$stock uds',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: bajoStock ? Colors.redAccent : Colors.tealAccent,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
