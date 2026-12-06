@@ -89,7 +89,7 @@ class DatabaseHelper {
     ''');
   }
 
-  // --- CRUD CONTACTOS (Conservando registros existentes) ---
+  // --- CRUD CONTACTOS ---
   Future<List>> getContactos({String? categoria, String? query}) async {
     final db = await instance.database;
     String whereClause = '';
@@ -968,3 +968,4 @@ class KardexScreen extends StatelessWidget {
     );
   }
 }
+
