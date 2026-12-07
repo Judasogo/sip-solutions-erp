@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+typedef RowMap = Map<String, dynamic>;
+
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const ErpJuanApp());
 }
 
-// --- PALETA Y ESTILOS CENTRALIZADOS ---
 class AppColors {
   static const bg = Color(0xFF0F172A);
   static const navBg = Color(0xFF0B1120);
@@ -60,7 +61,6 @@ class ErpJuanApp extends StatelessWidget {
   }
 }
 
-// --- CAPA DE DATOS (SQLite conservando datos existentes) ---
 class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
   static Database? _database;
@@ -121,7 +121,7 @@ class DatabaseHelper {
     ''');
   }
 
-  Future<List>> getContactos({
+  Future<List<RowMap>> getContactos({
     String? categoria,
     String? query,
   }) async {
@@ -148,11 +148,11 @@ class DatabaseHelper {
     );
   }
 
-  Future<int> insertContacto(Map<String, dynamic> row) async {
+  Future<int> insertContacto(RowMap row) async {
     final db = await database;
     final columns = await db.rawQuery('PRAGMA table_info(clientes)');
     final hasRol = columns.any((col) => col['name'] == 'rol');
-    final data = Map<String, dynamic>.from(row);
+    final data = RowMap.from(row);
     if (!hasRol) {
       data.remove('rol');
     }
@@ -164,12 +164,12 @@ class DatabaseHelper {
     return db.delete('clientes', where: 'id = ?', whereArgs: [id]);
   }
 
-  Future<List>> getProductos() async {
+  Future<List<RowMap>> getProductos() async {
     final db = await database;
     return db.query('productos', orderBy: 'nombre ASC');
   }
 
-  Future> registrarVentaAtomica({
+  Future<RowMap> registrarVentaAtomica({
     required int productoId,
     required int cantidad,
     required double precioUnitario,
@@ -227,7 +227,7 @@ class DatabaseHelper {
     });
   }
 
-  Future> getResumenMetricas() async {
+  Future<RowMap> getResumenMetricas() async {
     final db = await database;
     final productos = await db.query('productos');
     final movimientos = await db.query('movimientos');
@@ -263,7 +263,6 @@ class DatabaseHelper {
   }
 }
 
-// --- NAVEGACIÓN PRINCIPAL Y ROLES ---
 class MainNavigationScreen extends StatefulWidget {
   const MainNavigationScreen({super.key});
 
@@ -345,7 +344,6 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
   }
 }
 
-// --- INICIO / DASHBOARD ---
 class DashboardScreen extends StatelessWidget {
   final String perfilActivo;
   final ValueChanged<String> onCambiarPerfil;
@@ -362,7 +360,7 @@ class DashboardScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final esAdmin = perfilActivo == 'Administrador';
 
-    return FutureBuilder>(
+    return FutureBuilder<RowMap>(
       future: esAdmin ? DatabaseHelper.instance.getResumenMetricas() : null,
       builder: (context, snapshot) {
         final data = snapshot.data ??
@@ -613,7 +611,6 @@ class _MetricCard extends StatelessWidget {
   }
 }
 
-// --- VENTAS OPERATIVAS ---
 class VentasScreen extends StatefulWidget {
   final VoidCallback onChanged;
 
@@ -860,7 +857,6 @@ class _VentasScreenState extends State<VentasScreen> {
   }
 }
 
-// --- STOCK RÁPIDO ---
 class StockScreen extends StatefulWidget {
   const StockScreen({super.key});
 
@@ -872,7 +868,7 @@ class _StockScreenState extends State<StockScreen> {
   String _busqueda = '';
   bool _soloStockBajo = false;
   bool _cargando = true;
-  List> _productos = [];
+  List<RowMap> _productos = [];
 
   @override
   void initState() {
@@ -993,7 +989,6 @@ class _StockScreenState extends State<StockScreen> {
   }
 }
 
-// --- AGENDA COMERCIAL ---
 class AgendaComercialScreen extends StatefulWidget {
   const AgendaComercialScreen({super.key});
 
@@ -1004,7 +999,7 @@ class AgendaComercialScreen extends StatefulWidget {
 class _AgendaComercialScreenState extends State<AgendaComercialScreen> {
   String _filtroCategoria = 'Todos';
   String _busqueda = '';
-  List> _contactos = [];
+  List<RowMap> _contactos = [];
   Map<String, int> _conteos = {
     'Todos': 0,
     'Cliente': 0,
