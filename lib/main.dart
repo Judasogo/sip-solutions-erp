@@ -218,6 +218,7 @@ class DatabaseHelper {
     required double costeUnitario,
     required String estadoPago,
     int? proveedorId,
+    String? proveedorNombre,
   }) async {
     final db = await database;
     final totalCompra = cantidad * costeUnitario;
@@ -230,14 +231,22 @@ class DatabaseHelper {
       final actual = (prod['stock'] as int?) ?? 0;
       final nuevoStock = actual + cantidad;
 
+      final updateData = <String, dynamic>{
+        'stock': nuevoStock,
+        'coste': costeUnitario,
+      };
+      if (proveedorNombre != null && proveedorNombre.trim().isNotEmpty) {
+        updateData['proveedor'] = proveedorNombre.trim();
+      }
+
       await txn.update(
         'productos',
-        {'stock': nuevoStock, 'coste': costeUnitario},
+        updateData,
         where: 'id = ?',
         whereArgs: [productoId],
       );
 
-      await txn.insert('movimientos', {
+      final movId = await txn.insert('movimientos', {
         'tipo': 'COMPRA',
         'producto_id': productoId,
         'contacto_id': proveedorId,
@@ -248,7 +257,51 @@ class DatabaseHelper {
       });
 
       return {
+        'movId': movId,
         'nombre': nombre,
+        'cantidad': cantidad,
+        'nuevoStock': nuevoStock,
+        'total': totalCompra,
+      };
+    });
+  }
+
+  Future<RowMap> reponerHastaMinimoAuto(int productoId) async {
+    final db = await database;
+    return db.transaction((txn) async {
+      final rows = await txn.query('productos', where: 'id = ?', whereArgs: [productoId], limit: 1);
+      if (rows.isEmpty) throw Exception('Producto no encontrado');
+      final prod = rows.first;
+      final nombre = (prod['nombre'] ?? 'Producto #$productoId').toString();
+      final actual = (prod['stock'] as int?) ?? 0;
+      final minimo = (prod['stock_minimo'] as int?) ?? 5;
+      final coste = ((prod['coste'] as num?)?.toDouble() ?? 0.0);
+
+      final faltan = (minimo - actual) > 0 ? (minimo - actual) : 1;
+      final nuevoStock = actual + faltan;
+      final totalCompra = faltan * coste;
+
+      await txn.update(
+        'productos',
+        {'stock': nuevoStock},
+        where: 'id = ?',
+        whereArgs: [productoId],
+      );
+
+      final movId = await txn.insert('movimientos', {
+        'tipo': 'COMPRA',
+        'producto_id': productoId,
+        'contacto_id': null,
+        'cantidad': faltan,
+        'total': totalCompra,
+        'estado_pago': 'Pagado',
+        'fecha': DateTime.now().toIso8601String(),
+      });
+
+      return {
+        'movId': movId,
+        'nombre': nombre,
+        'cantidad': faltan,
         'nuevoStock': nuevoStock,
         'total': totalCompra,
       };
@@ -309,7 +362,7 @@ class DatabaseHelper {
       final nuevoStock = stockActual - cantidad;
 
       await txn.update('productos', {'stock': nuevoStock}, where: 'id = ?', whereArgs: [productoId]);
-      await txn.insert('movimientos', {
+      final movId = await txn.insert('movimientos', {
         'tipo': 'VENTA',
         'producto_id': productoId,
         'contacto_id': contactoId,
@@ -320,11 +373,37 @@ class DatabaseHelper {
       });
 
       return {
+        'movId': movId,
         'nombre': nombre,
         'nuevoStock': nuevoStock,
         'total': totalVenta,
         'margen': totalVenta - (coste * cantidad),
       };
+    });
+  }
+
+  Future<void> revertirYBorrarMovimiento(int movimientoId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      final rows = await txn.query('movimientos', where: 'id = ?', whereArgs: [movimientoId], limit: 1);
+      if (rows.isEmpty) return;
+      final mov = rows.first;
+      final tipo = (mov['tipo'] ?? '').toString();
+      final pid = mov['producto_id'] as int?;
+      final cant = (mov['cantidad'] as int?) ?? 0;
+
+      if (pid != null && cant > 0) {
+        final prods = await txn.query('productos', where: 'id = ?', whereArgs: [pid], limit: 1);
+        if (prods.isNotEmpty) {
+          final actual = (prods.first['stock'] as int?) ?? 0;
+          final nuevoStock = tipo == 'VENTA'
+              ? actual + cant
+              : ((actual - cant) < 0 ? 0 : actual - cant);
+          await txn.update('productos', {'stock': nuevoStock}, where: 'id = ?', whereArgs: [pid]);
+        }
+      }
+
+      await txn.delete('movimientos', where: 'id = ?', whereArgs: [movimientoId]);
     });
   }
 
@@ -801,7 +880,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       Text('Modo Empleado Activo', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                       SizedBox(height: 6),
                       Text(
-                        'Registra ventas y consulta/ajusta inventario desde la barra inferior.',
+                        'Registra ventas/compras rápidas y consulta o ajusta inventario desde la barra inferior.',
                         style: TextStyle(color: AppColors.textMuted, fontSize: 12),
                       ),
                     ],
@@ -1192,7 +1271,7 @@ class _CompareBarRow extends StatelessWidget {
   }
 }
 
-// --- VENTAS RÁPIDAS Y AUTÓMATAS ---
+// --- VENTA RÁPIDA Y COMPRA RÁPIDA ---
 class VentasScreen extends StatefulWidget {
   final VoidCallback onChanged;
   final ValueChanged<int> onGoTab;
@@ -1206,13 +1285,16 @@ class VentasScreen extends StatefulWidget {
 class _VentasScreenState extends State<VentasScreen> {
   final _formKey = GlobalKey<FormState>();
   final _cantidadCtrl = TextEditingController(text: '1');
-  final _precioCtrl = TextEditingController(text: '10,00');
+  final _importeUnitarioCtrl = TextEditingController(text: '10,00');
+  final _filtroProdCtrl = TextEditingController();
 
+  String _modo = 'VENTA'; // 'VENTA' | 'COMPRA'
   List<RowMap> _productos = [];
   List<RowMap> _contactos = [];
+  List<RowMap> _recientes = [];
   int? _productoId;
   int? _contactoId;
-  bool _cobradoEnActo = true;
+  bool _pagadoEnActo = true;
   bool _procesando = false;
   String? _feedback;
 
@@ -1225,9 +1307,12 @@ class _VentasScreenState extends State<VentasScreen> {
   @override
   void dispose() {
     _cantidadCtrl.dispose();
-    _precioCtrl.dispose();
+    _importeUnitarioCtrl.dispose();
+    _filtroProdCtrl.dispose();
     super.dispose();
   }
+
+  bool get _esVenta => _modo == 'VENTA';
 
   bool get _esColaborador {
     if (_contactoId == null) return false;
@@ -1235,7 +1320,25 @@ class _VentasScreenState extends State<VentasScreen> {
     return match.isNotEmpty && match.first['categoria'] == 'Colaborador';
   }
 
-  double _precioPorCategoria(RowMap prod, int? contactId) {
+  List<RowMap> get _productosFiltrados {
+    final q = _filtroProdCtrl.text.trim().toLowerCase();
+    if (q.isEmpty) return _productos;
+    return _productos.where((p) {
+      final nom = (p['nombre'] ?? '').toString().toLowerCase();
+      final prov = (p['proveedor'] ?? '').toString().toLowerCase();
+      return nom.contains(q) || prov.contains(q);
+    }).toList();
+  }
+
+  RowMap? get _productoSeleccionado {
+    if (_productos.isEmpty) return null;
+    return _productos.firstWhere(
+      (p) => p['id'] == _productoId,
+      orElse: () => _productos.first,
+    );
+  }
+
+  double _precioVenta(RowMap prod, int? contactId) {
     final pvp = ((prod['precio_pvp'] as num?)?.toDouble() ?? 0.0);
     final colab = ((prod['precio_colaborador'] as num?)?.toDouble() ?? pvp);
     if (contactId != null) {
@@ -1247,28 +1350,46 @@ class _VentasScreenState extends State<VentasScreen> {
     return pvp;
   }
 
-  RowMap? get _productoSeleccionado {
-    if (_productos.isEmpty) return null;
-    return _productos.firstWhere(
-      (p) => p['id'] == _productoId,
-      orElse: () => _productos.first,
-    );
+  double _costeCompra(RowMap prod) {
+    return ((prod['coste'] as num?)?.toDouble() ?? 0.0);
+  }
+
+  void _sincronizarImporteUnitario(RowMap prod) {
+    final valor = _esVenta ? _precioVenta(prod, _contactoId) : _costeCompra(prod);
+    _importeUnitarioCtrl.text = valor.toStringAsFixed(2).replaceAll('.', ',');
   }
 
   Future<void> _loadData() async {
     final prods = await DatabaseHelper.instance.getProductos();
     final conts = await DatabaseHelper.instance.getContactos();
+    final movs = await DatabaseHelper.instance.getMovimientosEnriquecidos(tipo: _modo);
     if (!mounted) return;
     setState(() {
       _productos = prods;
       _contactos = conts;
+      _recientes = movs.take(5).toList();
       if (prods.isNotEmpty) {
         _productoId ??= prods.first['id'] as int;
         final selProd = _productoSeleccionado!;
-        final precio = _precioPorCategoria(selProd, _contactoId);
-        _precioCtrl.text = precio.toStringAsFixed(2).replaceAll('.', ',');
+        _sincronizarImporteUnitario(selProd);
       }
     });
+  }
+
+  Future<void> _cambiarModo(String nuevoModo) async {
+    if (_modo == nuevoModo) return;
+    setState(() {
+      _modo = nuevoModo;
+      _feedback = null;
+      _contactoId = null;
+      _pagadoEnActo = true;
+      if (_productoSeleccionado != null) {
+        _sincronizarImporteUnitario(_productoSeleccionado!);
+      }
+    });
+    final movs = await DatabaseHelper.instance.getMovimientosEnriquecidos(tipo: _modo);
+    if (!mounted) return;
+    setState(() => _recientes = movs.take(5).toList());
   }
 
   void _sumarCantidad(int delta) {
@@ -1278,17 +1399,27 @@ class _VentasScreenState extends State<VentasScreen> {
     setState(() {});
   }
 
+  void _reponerHastaMinimo() {
+    final prod = _productoSeleccionado;
+    if (prod == null) return;
+    final st = (prod['stock'] as int?) ?? 0;
+    final min = (prod['stock_minimo'] as int?) ?? 5;
+    final faltan = (min - st) > 0 ? (min - st) : 1;
+    _cantidadCtrl.text = '$faltan';
+    setState(() {});
+  }
+
   double get _subtotal {
     final c = int.tryParse(_cantidadCtrl.text.trim()) ?? 0;
-    final p = double.tryParse(_precioCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final p = double.tryParse(_importeUnitarioCtrl.text.trim().replaceAll(',', '.')) ?? 0;
     return (c > 0 ? c : 0) * (p > 0 ? p : 0);
   }
 
-  Future<void> _guardarVenta() async {
+  Future<void> _guardarOperacion() async {
     if (!_formKey.currentState!.validate() || _procesando) return;
     final pid = _productoId ?? 1;
     final cant = int.parse(_cantidadCtrl.text.trim());
-    final precio = double.parse(_precioCtrl.text.trim().replaceAll(',', '.'));
+    final importeUnit = double.parse(_importeUnitarioCtrl.text.trim().replaceAll(',', '.'));
 
     setState(() {
       _procesando = true;
@@ -1296,19 +1427,42 @@ class _VentasScreenState extends State<VentasScreen> {
     });
 
     try {
-      final res = await DatabaseHelper.instance.registrarVenta(
-        productoId: pid,
-        cantidad: cant,
-        precioUnitario: precio,
-        estadoPago: _cobradoEnActo ? 'Pagado' : 'Pendiente',
-        contactoId: _contactoId,
-      );
-      final msg =
-          'Venta registrada: ${res['nombre']} x$cant (${fmtEuro(res['total'] as num)}) · Stock restante: ${res['nuevoStock']} uds';
+      String msg;
+      if (_esVenta) {
+        final res = await DatabaseHelper.instance.registrarVenta(
+          productoId: pid,
+          cantidad: cant,
+          precioUnitario: importeUnit,
+          estadoPago: _pagadoEnActo ? 'Pagado' : 'Pendiente',
+          contactoId: _contactoId,
+        );
+        msg =
+            'Venta rápida registrada: ${res['nombre']} x$cant (${fmtEuro(res['total'] as num)}) · Stock: ${res['nuevoStock']} uds';
+      } else {
+        String? provNombre;
+        if (_contactoId != null) {
+          final match = _contactos.where((c) => c['id'] == _contactoId).toList();
+          if (match.isNotEmpty) provNombre = (match.first['nombre'] ?? '').toString();
+        }
+        final res = await DatabaseHelper.instance.registrarCompraStock(
+          productoId: pid,
+          cantidad: cant,
+          costeUnitario: importeUnit,
+          estadoPago: _pagadoEnActo ? 'Pagado' : 'Pendiente',
+          proveedorId: _contactoId,
+          proveedorNombre: provNombre,
+        );
+        msg =
+            'Compra rápida registrada: ${res['nombre']} +$cant uds (${fmtEuro(res['total'] as num)}) · Stock: ${res['nuevoStock']} uds';
+      }
+
       if (!mounted) return;
       setState(() => _feedback = msg);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppColors.emerald),
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: _esVenta ? AppColors.emerald : AppColors.amber,
+        ),
       );
       widget.onChanged();
       await _loadData();
@@ -1328,8 +1482,17 @@ class _VentasScreenState extends State<VentasScreen> {
   Widget build(BuildContext context) {
     final selProd = _productoSeleccionado;
     final stockDisp = (selProd?['stock'] as int?) ?? 0;
+    final stockMin = (selProd?['stock_minimo'] as int?) ?? 5;
+    final provHabitual = (selProd?['proveedor'] ?? '').toString().trim();
+
+    final proveedores = _contactos.where((c) => c['categoria'] == 'Proveedor').toList();
+    final compradores = _contactos.where((c) => c['categoria'] != 'Proveedor').toList();
+    final listaContactos = _esVenta ? compradores : proveedores;
+    final listaProductos = _productosFiltrados;
+
     final iva = _subtotal * 0.21;
     final totalConIva = _subtotal + iva;
+    final acento = _esVenta ? AppColors.teal : AppColors.amber;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(16),
@@ -1342,70 +1505,84 @@ class _VentasScreenState extends State<VentasScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Venta rápida', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
+                const Text('ERP Juan', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
                 TextButton.icon(
                   onPressed: () => widget.onGoTab(5),
                   icon: const Icon(Icons.person_add_alt_1, size: 16),
-                  label: const Text('Clientes', style: TextStyle(fontSize: 12)),
+                  label: const Text('Contactos', style: TextStyle(fontSize: 12)),
                 ),
               ],
             ),
             const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: _ModeSwitchCard(
+                    title: 'Venta rápida',
+                    subtitle: 'Salida de stock',
+                    icon: Icons.point_of_sale_rounded,
+                    selected: _esVenta,
+                    activeColor: AppColors.teal,
+                    onTap: () => _cambiarModo('VENTA'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _ModeSwitchCard(
+                    title: 'Compra rápida',
+                    subtitle: 'Entrada a stock',
+                    icon: Icons.add_shopping_cart_rounded,
+                    selected: !_esVenta,
+                    activeColor: AppColors.amber,
+                    onTap: () => _cambiarModo('COMPRA'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: cardBox(),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  DropdownButtonFormField<int?>(
-                    value: _contactos.any((c) => c['id'] == _contactoId) ? _contactoId : null,
-                    dropdownColor: AppColors.surface,
-                    decoration: uiInput(label: 'Cliente / Colaborador'),
-                    items: [
-                      const DropdownMenuItem<int?>(value: null, child: Text('Cliente General (Tarifa PVP)')),
-                      ..._contactos.map((c) {
-                        final id = c['id'] as int;
-                        final cat = (c['categoria'] ?? 'Cliente').toString();
-                        return DropdownMenuItem<int?>(
-                          value: id,
-                          child: Text('${c['nombre']} ($cat)', overflow: TextOverflow.ellipsis),
-                        );
-                      }),
-                    ],
-                    onChanged: (val) {
-                      setState(() {
-                        _contactoId = val;
-                        if (selProd != null) {
-                          final p = _precioPorCategoria(selProd, _contactoId);
-                          _precioCtrl.text = p.toStringAsFixed(2).replaceAll('.', ',');
-                        }
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 12),
                   if (_productos.isNotEmpty) ...[
+                    TextField(
+                      controller: _filtroProdCtrl,
+                      onChanged: (_) => setState(() {}),
+                      decoration: uiInput(
+                        hint: 'Buscar producto...',
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
                     DropdownButtonFormField<int>(
-                      value: _productos.any((p) => p['id'] == _productoId)
+                      value: listaProductos.any((p) => p['id'] == _productoId)
                           ? _productoId
-                          : _productos.first['id'] as int,
+                          : (listaProductos.isNotEmpty
+                              ? listaProductos.first['id'] as int
+                              : _productos.first['id'] as int),
                       dropdownColor: AppColors.surface,
                       decoration: uiInput(label: 'Producto'),
-                      items: _productos.map((p) {
+                      items: (listaProductos.isNotEmpty ? listaProductos : _productos).map((p) {
                         final id = p['id'] as int;
                         final nom = (p['nombre'] ?? '').toString();
                         final st = p['stock'] ?? 0;
+                        final unitVal = _esVenta ? _precioVenta(p, _contactoId) : _costeCompra(p);
                         return DropdownMenuItem<int>(
                           value: id,
-                          child: Text('$nom ($st uds)', overflow: TextOverflow.ellipsis),
+                          child: Text(
+                            '$nom · ${fmtEuro(unitVal)} · $st uds',
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         );
                       }).toList(),
                       onChanged: (val) {
                         if (val == null) return;
                         final sel = _productos.firstWhere((p) => p['id'] == val);
-                        final precio = _precioPorCategoria(sel, _contactoId);
                         setState(() {
                           _productoId = val;
-                          _precioCtrl.text = precio.toStringAsFixed(2).replaceAll('.', ',');
+                          _sincronizarImporteUnitario(sel);
                         });
                       },
                     ),
@@ -1414,19 +1591,23 @@ class _VentasScreenState extends State<VentasScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Text(
-                          _esColaborador ? 'Tarifa aplicada: Colaborador' : 'Tarifa aplicada: PVP',
+                          _esVenta
+                              ? (_esColaborador ? 'Tarifa: Colaborador' : 'Tarifa: PVP')
+                              : 'Mínimo: $stockMin uds',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: _esColaborador ? AppColors.amber : AppColors.primaryBright,
+                            color: _esVenta
+                                ? (_esColaborador ? AppColors.amber : AppColors.primaryBright)
+                                : AppColors.textMuted,
                           ),
                         ),
                         Text(
-                          'Disponible: $stockDisp uds',
+                          'Stock: $stockDisp uds',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
-                            color: stockDisp > 0 ? AppColors.emerald : AppColors.danger,
+                            color: stockDisp <= stockMin ? AppColors.danger : AppColors.emerald,
                           ),
                         ),
                       ],
@@ -1437,12 +1618,58 @@ class _VentasScreenState extends State<VentasScreen> {
                       style: TextStyle(color: AppColors.amber, fontSize: 12),
                     ),
                   const SizedBox(height: 12),
+                  DropdownButtonFormField<int?>(
+                    value: listaContactos.any((c) => c['id'] == _contactoId) ? _contactoId : null,
+                    dropdownColor: AppColors.surface,
+                    decoration: uiInput(
+                      label: _esVenta ? 'Contacto (Cliente / Colaborador)' : 'Contacto (Proveedor)',
+                    ),
+                    items: [
+                      DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text(
+                          _esVenta
+                              ? 'Cliente General (PVP)'
+                              : (provHabitual.isNotEmpty
+                                  ? 'Habitual: $provHabitual'
+                                  : 'Proveedor General'),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      ...listaContactos.map((c) {
+                        final id = c['id'] as int;
+                        final cat = (c['categoria'] ?? '').toString();
+                        return DropdownMenuItem<int?>(
+                          value: id,
+                          child: Text(
+                            _esVenta ? '${c['nombre']} ($cat)' : '${c['nombre']}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        );
+                      }),
+                    ],
+                    onChanged: (val) {
+                      setState(() {
+                        _contactoId = val;
+                        if (_esVenta && selProd != null) {
+                          _sincronizarImporteUnitario(selProd);
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
+                      _IconActionBtn(
+                        icon: Icons.remove_rounded,
+                        onTap: () => _sumarCantidad(-1),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: TextFormField(
                           controller: _cantidadCtrl,
                           keyboardType: TextInputType.number,
+                          textAlign: TextAlign.center,
                           decoration: uiInput(label: 'Cantidad'),
                           validator: (v) {
                             final n = int.tryParse((v ?? '').trim());
@@ -1450,15 +1677,22 @@ class _VentasScreenState extends State<VentasScreen> {
                           },
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
+                      _IconActionBtn(
+                        icon: Icons.add_rounded,
+                        onTap: () => _sumarCantidad(1),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: TextFormField(
-                          controller: _precioCtrl,
+                          controller: _importeUnitarioCtrl,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                          decoration: uiInput(label: 'Precio (€)'),
+                          decoration: uiInput(
+                            label: _esVenta ? 'Precio (€)' : 'Coste (€)',
+                          ),
                           validator: (v) {
                             final p = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
-                            return (p == null || p <= 0) ? 'Precio inválido' : null;
+                            return (p == null || p <= 0) ? 'Importe inválido' : null;
                           },
                         ),
                       ),
@@ -1467,52 +1701,77 @@ class _VentasScreenState extends State<VentasScreen> {
                   const SizedBox(height: 10),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
                     children: [
                       _SmallActionChip(label: '+1 Ud', onTap: () => _sumarCantidad(1)),
                       _SmallActionChip(label: '+5 Uds', onTap: () => _sumarCantidad(5)),
                       _SmallActionChip(label: '+10 Uds', onTap: () => _sumarCantidad(10)),
-                      _SmallActionChip(
-                        label: '1 Ud',
-                        onTap: () {
-                          _cantidadCtrl.text = '1';
-                          setState(() {});
-                        },
-                      ),
+                      _SmallActionChip(label: '+25 Uds', onTap: () => _sumarCantidad(25)),
+                      if (!_esVenta)
+                        _SmallActionChip(label: 'Hasta mín.', onTap: _reponerHastaMinimo),
                     ],
                   ),
                   const SizedBox(height: 10),
                   CheckboxListTile(
-                    value: _cobradoEnActo,
-                    activeColor: AppColors.teal,
+                    value: _pagadoEnActo,
+                    activeColor: acento,
                     checkColor: Colors.black,
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
-                    title: const Text('Cobrado en el acto', style: TextStyle(fontSize: 13)),
+                    title: Text(
+                      _esVenta ? 'Cobrado en el acto' : 'Pagado en el acto',
+                      style: const TextStyle(fontSize: 13),
+                    ),
                     subtitle: Text(
-                      _cobradoEnActo ? 'Suma directo a Ingresos' : 'Pasa a Cobros Pendientes',
+                      _esVenta
+                          ? (_pagadoEnActo ? 'Suma directo a Ingresos' : 'Pasa a Cobros Pendientes')
+                          : (_pagadoEnActo ? 'Compra pagada en Kardex' : 'Compra pendiente en Kardex'),
                       style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                     ),
-                    onChanged: (v) => setState(() => _cobradoEnActo = v ?? true),
+                    onChanged: (v) => setState(() => _pagadoEnActo = v ?? true),
                   ),
                 ],
               ),
             ),
-            const SizedBox(height: 14),
-            Container(
-              padding: const EdgeInsets.all(14),
-              decoration: cardBox(),
-              child: Column(
-                children: [
-                  _SummaryRow(label: 'Subtotal', value: fmtEuro(_subtotal)),
-                  const SizedBox(height: 6),
-                  _SummaryRow(label: 'IVA 21%', value: fmtEuro(iva)),
-                  const Divider(color: AppColors.border, height: 18),
-                  _SummaryRow(label: 'Total', value: fmtEuro(totalConIva), bold: true),
-                ],
-              ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: cardBox(),
+                    child: Text(
+                      _esVenta
+                          ? (_pagadoEnActo ? 'Cobrado en el acto' : 'Pendiente de cobro')
+                          : (_pagadoEnActo ? 'Pagado en el acto' : 'Pendiente de pago'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _pagadoEnActo ? AppColors.emerald : AppColors.amber,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: cardBox(),
+                    child: Column(
+                      children: [
+                        _SummaryRow(label: 'Subtotal', value: fmtEuro(_subtotal)),
+                        const SizedBox(height: 4),
+                        _SummaryRow(label: 'IVA (21%)', value: fmtEuro(iva)),
+                        const Divider(color: AppColors.border, height: 14),
+                        _SummaryRow(label: 'Total', value: fmtEuro(totalConIva), bold: true),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
             if (_feedback != null) ...[
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
@@ -1531,27 +1790,155 @@ class _VentasScreenState extends State<VentasScreen> {
                 ),
               ),
             ],
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
-              child: ElevatedButton(
+              child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.teal,
+                  backgroundColor: acento,
                   foregroundColor: Colors.black,
                   padding: const EdgeInsets.symmetric(vertical: 15),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                onPressed: _procesando ? null : _guardarVenta,
-                child: _procesando
+                onPressed: _procesando ? null : _guardarOperacion,
+                icon: _procesando
                     ? const SizedBox(
-                        width: 20,
-                        height: 20,
+                        width: 18,
+                        height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
                       )
-                    : const Text(
-                        'Guardar venta',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    : const Icon(Icons.check_circle_outline_rounded, size: 20),
+                label: Text(
+                  _esVenta ? 'Guardar venta rápida' : 'Guardar compra rápida',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: cardBox(),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _esVenta ? 'Últimas ventas rápidas' : 'Últimas compras rápidas',
+                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                       ),
+                      GestureDetector(
+                        onTap: () => widget.onGoTab(4),
+                        child: const Text(
+                          'Ver Kardex',
+                          style: TextStyle(fontSize: 11, color: AppColors.primaryBright, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_recientes.isEmpty)
+                    const Text(
+                      'Sin operaciones recientes en este modo.',
+                      style: TextStyle(fontSize: 12, color: AppColors.textMuted),
+                    )
+                  else
+                    for (final m in _recientes)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 6),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: cardBox(color: AppColors.inputBg, radius: 10),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${m['producto_nombre']} · ${m['cantidad']} uds',
+                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    '${m['contacto_nombre']} · ${fmtEuro((m['total'] as num?) ?? 0)}',
+                                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.delete_outline, size: 18, color: AppColors.danger),
+                              onPressed: () async {
+                                await DatabaseHelper.instance.revertirYBorrarMovimiento(m['id'] as int);
+                                widget.onChanged();
+                                await _loadData();
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModeSwitchCard extends StatelessWidget {
+  final String title;
+  final String subtitle;
+  final IconData icon;
+  final bool selected;
+  final Color activeColor;
+  final VoidCallback onTap;
+
+  const _ModeSwitchCard({
+    required this.title,
+    required this.subtitle,
+    required this.icon,
+    required this.selected,
+    required this.activeColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: selected ? activeColor.withValues(alpha: 0.16) : AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: selected ? activeColor : AppColors.border, width: selected ? 1.4 : 1),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 20, color: selected ? activeColor : AppColors.textMuted),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? Colors.white : Colors.white70,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
+                  ),
+                ],
               ),
             ),
           ],
@@ -1576,7 +1963,7 @@ class _SummaryRow extends StatelessWidget {
         Text(
           label,
           style: TextStyle(
-            fontSize: bold ? 15 : 13,
+            fontSize: bold ? 14 : 12,
             fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
             color: bold ? Colors.white : AppColors.textMuted,
           ),
@@ -1584,7 +1971,7 @@ class _SummaryRow extends StatelessWidget {
         Text(
           value,
           style: TextStyle(
-            fontSize: bold ? 16 : 13,
+            fontSize: bold ? 15 : 12,
             fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
             color: Colors.white,
           ),
@@ -1594,7 +1981,7 @@ class _SummaryRow extends StatelessWidget {
   }
 }
 
-// --- INVENTARIO, COMPRAS, AJUSTES Y TARIFAS ---
+// --- INVENTARIO, REPOSICIÓN AUTOMÁTICA, COMPRAS Y TARIFAS ---
 class StockScreen extends StatefulWidget {
   final VoidCallback onChanged;
   final ValueChanged<int> onGoTab;
@@ -1610,6 +1997,7 @@ class _StockScreenState extends State<StockScreen> {
   bool _soloBajo = false;
   List<RowMap> _productos = [];
   bool _cargando = true;
+  bool _reponiendoTodo = false;
 
   @override
   void initState() {
@@ -1625,6 +2013,67 @@ class _StockScreenState extends State<StockScreen> {
       _productos = rows;
       _cargando = false;
     });
+  }
+
+  Future<void> _reponerProductoAuto(RowMap prod) async {
+    final id = prod['id'] as int;
+    final res = await DatabaseHelper.instance.reponerHastaMinimoAuto(id);
+    if (!mounted) return;
+    final movId = res['movId'] as int?;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Repuesto: ${res['nombre']} +${res['cantidad']} uds (${fmtEuro(res['total'] as num)}) · Stock: ${res['nuevoStock']}',
+        ),
+        backgroundColor: AppColors.emerald,
+        action: movId != null
+            ? SnackBarAction(
+                label: 'Deshacer',
+                textColor: Colors.black,
+                onPressed: () async {
+                  await DatabaseHelper.instance.revertirYBorrarMovimiento(movId);
+                  await _load();
+                  widget.onChanged();
+                },
+              )
+            : null,
+      ),
+    );
+    await _load();
+    widget.onChanged();
+  }
+
+  Future<void> _reponerTodosBajosAuto() async {
+    final bajos = _productos.where((p) {
+      final st = (p['stock'] as int?) ?? 0;
+      final min = (p['stock_minimo'] as int?) ?? 5;
+      return st <= min;
+    }).toList();
+    if (bajos.isEmpty || _reponiendoTodo) return;
+
+    setState(() => _reponiendoTodo = true);
+    try {
+      double gastoTotal = 0;
+      int udsTotales = 0;
+      for (final p in bajos) {
+        final res = await DatabaseHelper.instance.reponerHastaMinimoAuto(p['id'] as int);
+        udsTotales += (res['cantidad'] as int?) ?? 0;
+        gastoTotal += ((res['total'] as num?)?.toDouble() ?? 0.0);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Reposición automática: ${bajos.length} prod. (+$udsTotales uds · ${fmtEuro(gastoTotal)})',
+          ),
+          backgroundColor: AppColors.emerald,
+        ),
+      );
+      await _load();
+      widget.onChanged();
+    } finally {
+      if (mounted) setState(() => _reponiendoTodo = false);
+    }
   }
 
   void _dialogoProducto({RowMap? existente}) {
@@ -1743,7 +2192,10 @@ class _StockScreenState extends State<StockScreen> {
 
   void _dialogoCompraReposicion(RowMap prod) {
     final id = prod['id'] as int;
-    final cantCtrl = TextEditingController(text: '5');
+    final st = (prod['stock'] as int?) ?? 0;
+    final min = (prod['stock_minimo'] as int?) ?? 5;
+    final sugerida = (min - st) > 0 ? (min - st) : 5;
+    final cantCtrl = TextEditingController(text: '$sugerida');
     final costeCtrl = TextEditingController(
       text: (((prod['coste'] as num?)?.toDouble() ?? 5.0)).toStringAsFixed(2).replaceAll('.', ','),
     );
@@ -1904,6 +2356,32 @@ class _StockScreenState extends State<StockScreen> {
               ),
             ],
           ),
+          if (bajosCount > 0) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.amber,
+                  foregroundColor: Colors.black,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onPressed: _reponiendoTodo ? null : _reponerTodosBajosAuto,
+                icon: _reponiendoTodo
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.black),
+                      )
+                    : const Icon(Icons.autorenew_rounded, size: 18),
+                label: Text(
+                  'Reponer automáticos ($bajosCount prod. al mínimo)',
+                  style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             onChanged: (v) => setState(() => _query = v),
@@ -1929,6 +2407,7 @@ class _StockScreenState extends State<StockScreen> {
                           final stock = (item['stock'] as int?) ?? 0;
                           final min = (item['stock_minimo'] as int?) ?? 5;
                           final bajo = stock <= min;
+                          final faltanMin = (min - stock) > 0 ? (min - stock) : 1;
                           final coste = ((item['coste'] as num?)?.toDouble() ?? 0.0);
                           final pvp = ((item['precio_pvp'] as num?)?.toDouble() ?? 0.0);
                           final colab = ((item['precio_colaborador'] as num?)?.toDouble() ?? 0.0);
@@ -1937,7 +2416,9 @@ class _StockScreenState extends State<StockScreen> {
                           return Container(
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.all(14),
-                            decoration: cardBox(),
+                            decoration: cardBox(
+                              border: bajo ? AppColors.amber.withValues(alpha: 0.45) : AppColors.border,
+                            ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -1957,7 +2438,7 @@ class _StockScreenState extends State<StockScreen> {
                                         borderRadius: BorderRadius.circular(20),
                                       ),
                                       child: Text(
-                                        '$stock uds',
+                                        '$stock / $min mín.',
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 12,
@@ -1977,6 +2458,12 @@ class _StockScreenState extends State<StockScreen> {
                                   spacing: 8,
                                   runSpacing: 8,
                                   children: [
+                                    if (bajo)
+                                      _AccentActionChip(
+                                        label: 'Reponer mín. (+$faltanMin)',
+                                        accentColor: AppColors.amber,
+                                        onTap: () => _reponerProductoAuto(item),
+                                      ),
                                     _SmallActionChip(
                                       label: 'Comprar / Reponer',
                                       onTap: () => _dialogoCompraReposicion(item),
@@ -2063,6 +2550,38 @@ class _SmallActionChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: cardBox(color: AppColors.surfaceAlt, radius: 8),
         child: Text(label, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+      ),
+    );
+  }
+}
+
+class _AccentActionChip extends StatelessWidget {
+  final String label;
+  final Color accentColor;
+  final VoidCallback onTap;
+
+  const _AccentActionChip({
+    required this.label,
+    required this.accentColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: accentColor.withValues(alpha: 0.18),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: accentColor),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: accentColor),
+        ),
       ),
     );
   }
