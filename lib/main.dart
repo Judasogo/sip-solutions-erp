@@ -1323,11 +1323,12 @@ class _VentasScreenState extends State<VentasScreen> {
   List<RowMap> get _productosFiltrados {
     final q = _filtroProdCtrl.text.trim().toLowerCase();
     if (q.isEmpty) return _productos;
-    return _productos.where((p) {
+    final filtered = _productos.where((p) {
       final nom = (p['nombre'] ?? '').toString().toLowerCase();
       final prov = (p['proveedor'] ?? '').toString().toLowerCase();
       return nom.contains(q) || prov.contains(q);
     }).toList();
+    return filtered.isNotEmpty ? filtered : _productos;
   }
 
   RowMap? get _productoSeleccionado {
@@ -1359,7 +1360,7 @@ class _VentasScreenState extends State<VentasScreen> {
     _importeUnitarioCtrl.text = valor.toStringAsFixed(2).replaceAll('.', ',');
   }
 
-  Future<void> _loadData() async {
+  Future<void> _loadData({bool resetCantidad = false}) async {
     final prods = await DatabaseHelper.instance.getProductos();
     final conts = await DatabaseHelper.instance.getContactos();
     final movs = await DatabaseHelper.instance.getMovimientosEnriquecidos(tipo: _modo);
@@ -1368,8 +1369,13 @@ class _VentasScreenState extends State<VentasScreen> {
       _productos = prods;
       _contactos = conts;
       _recientes = movs.take(5).toList();
+      if (resetCantidad) {
+        _cantidadCtrl.text = '1';
+      }
       if (prods.isNotEmpty) {
-        _productoId ??= prods.first['id'] as int;
+        if (_productoId == null || !prods.any((p) => p['id'] == _productoId)) {
+          _productoId = prods.first['id'] as int;
+        }
         final selProd = _productoSeleccionado!;
         _sincronizarImporteUnitario(selProd);
       }
@@ -1378,11 +1384,13 @@ class _VentasScreenState extends State<VentasScreen> {
 
   Future<void> _cambiarModo(String nuevoModo) async {
     if (_modo == nuevoModo) return;
+    _filtroProdCtrl.clear();
     setState(() {
       _modo = nuevoModo;
       _feedback = null;
       _contactoId = null;
       _pagadoEnActo = true;
+      _cantidadCtrl.text = '1';
       if (_productoSeleccionado != null) {
         _sincronizarImporteUnitario(_productoSeleccionado!);
       }
@@ -1409,7 +1417,7 @@ class _VentasScreenState extends State<VentasScreen> {
     setState(() {});
   }
 
-  double get _subtotal {
+  double get _baseImporte {
     final c = int.tryParse(_cantidadCtrl.text.trim()) ?? 0;
     final p = double.tryParse(_importeUnitarioCtrl.text.trim().replaceAll(',', '.')) ?? 0;
     return (c > 0 ? c : 0) * (p > 0 ? p : 0);
@@ -1417,7 +1425,8 @@ class _VentasScreenState extends State<VentasScreen> {
 
   Future<void> _guardarOperacion() async {
     if (!_formKey.currentState!.validate() || _procesando) return;
-    final pid = _productoId ?? 1;
+    if (_productoSeleccionado == null) return;
+    final pid = _productoSeleccionado!['id'] as int;
     final cant = int.parse(_cantidadCtrl.text.trim());
     final importeUnit = double.parse(_importeUnitarioCtrl.text.trim().replaceAll(',', '.'));
 
@@ -1465,7 +1474,7 @@ class _VentasScreenState extends State<VentasScreen> {
         ),
       );
       widget.onChanged();
-      await _loadData();
+      await _loadData(resetCantidad: true);
     } catch (e) {
       final err = e.toString().replaceFirst('Exception: ', '');
       if (!mounted) return;
@@ -1489,9 +1498,12 @@ class _VentasScreenState extends State<VentasScreen> {
     final compradores = _contactos.where((c) => c['categoria'] != 'Proveedor').toList();
     final listaContactos = _esVenta ? compradores : proveedores;
     final listaProductos = _productosFiltrados;
+    final prodDropdownValue = listaProductos.any((p) => p['id'] == _productoId)
+        ? _productoId
+        : (listaProductos.isNotEmpty ? listaProductos.first['id'] as int : null);
 
-    final iva = _subtotal * 0.21;
-    final totalConIva = _subtotal + iva;
+    final ivaEstimado = _baseImporte * 0.21;
+    final totalConIvaEstimado = _baseImporte + ivaEstimado;
     final acento = _esVenta ? AppColors.teal : AppColors.amber;
 
     return SingleChildScrollView(
@@ -1551,20 +1563,16 @@ class _VentasScreenState extends State<VentasScreen> {
                       controller: _filtroProdCtrl,
                       onChanged: (_) => setState(() {}),
                       decoration: uiInput(
-                        hint: 'Buscar producto...',
+                        hint: 'Buscar producto o proveedor...',
                         prefixIcon: const Icon(Icons.search, size: 18),
                       ),
                     ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<int>(
-                      value: listaProductos.any((p) => p['id'] == _productoId)
-                          ? _productoId
-                          : (listaProductos.isNotEmpty
-                              ? listaProductos.first['id'] as int
-                              : _productos.first['id'] as int),
+                      value: prodDropdownValue,
                       dropdownColor: AppColors.surface,
                       decoration: uiInput(label: 'Producto'),
-                      items: (listaProductos.isNotEmpty ? listaProductos : _productos).map((p) {
+                      items: listaProductos.map((p) {
                         final id = p['id'] as int;
                         final nom = (p['nombre'] ?? '').toString();
                         final st = p['stock'] ?? 0;
@@ -1740,15 +1748,25 @@ class _VentasScreenState extends State<VentasScreen> {
                   child: Container(
                     padding: const EdgeInsets.all(12),
                     decoration: cardBox(),
-                    child: Text(
-                      _esVenta
-                          ? (_pagadoEnActo ? 'Cobrado en el acto' : 'Pendiente de cobro')
-                          : (_pagadoEnActo ? 'Pagado en el acto' : 'Pendiente de pago'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: _pagadoEnActo ? AppColors.emerald : AppColors.amber,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _esVenta
+                              ? (_pagadoEnActo ? 'Cobrado en el acto' : 'Pendiente de cobro')
+                              : (_pagadoEnActo ? 'Pagado en el acto' : 'Pendiente de pago'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: _pagadoEnActo ? AppColors.emerald : AppColors.amber,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        const Text(
+                          'Se registra base sin IVA en libro.',
+                          style: TextStyle(fontSize: 10, color: AppColors.textMuted),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -1759,11 +1777,11 @@ class _VentasScreenState extends State<VentasScreen> {
                     decoration: cardBox(),
                     child: Column(
                       children: [
-                        _SummaryRow(label: 'Subtotal', value: fmtEuro(_subtotal)),
+                        _SummaryRow(label: 'Base', value: fmtEuro(_baseImporte)),
                         const SizedBox(height: 4),
-                        _SummaryRow(label: 'IVA (21%)', value: fmtEuro(iva)),
+                        _SummaryRow(label: 'IVA (21%)', value: fmtEuro(ivaEstimado)),
                         const Divider(color: AppColors.border, height: 14),
-                        _SummaryRow(label: 'Total', value: fmtEuro(totalConIva), bold: true),
+                        _SummaryRow(label: 'Total c/IVA', value: fmtEuro(totalConIvaEstimado), bold: true),
                       ],
                     ),
                   ),
