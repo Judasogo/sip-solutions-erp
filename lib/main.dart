@@ -176,7 +176,6 @@ class DatabaseHelper {
     }
   }
 
-  // --- PRODUCTOS & KARDEX ---
   Future<List<RowMap>> getProductos() async {
     final db = await database;
     return db.query('productos', orderBy: 'nombre ASC');
@@ -283,7 +282,6 @@ class DatabaseHelper {
     });
   }
 
-  // --- VENTAS SINÉRGICAS ---
   Future<RowMap> registrarVenta({
     required int productoId,
     required int cantidad,
@@ -330,7 +328,6 @@ class DatabaseHelper {
     });
   }
 
-  // --- CONTACTOS ---
   Future<List<RowMap>> getContactos({String? categoria, String? query}) async {
     final db = await database;
     final where = <String>[];
@@ -363,7 +360,6 @@ class DatabaseHelper {
     return db.delete('clientes', where: 'id = ?', whereArgs: [id]);
   }
 
-  // --- MOVIMIENTOS & COBROS ---
   Future<List<RowMap>> getMovimientosEnriquecidos({String? tipo}) async {
     final db = await database;
     final movs = (tipo != null && tipo != 'TODOS')
@@ -403,7 +399,6 @@ class DatabaseHelper {
     );
   }
 
-  // --- DASHBOARD EJECUTIVO ---
   Future<RowMap> getDashboardData({String periodo = 'Este mes'}) async {
     final db = await database;
     final productos = await db.query('productos');
@@ -993,9 +988,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         'Ventas vs Compras — $_periodo',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                       ),
                       const SizedBox(height: 3),
                       const Text(
@@ -1197,7 +1192,7 @@ class _CompareBarRow extends StatelessWidget {
   }
 }
 
-// --- VENTAS OPERATIVAS CON SELECCIÓN DE CLIENTE Y TARIFA ---
+// --- VENTAS OPERATIVAS ---
 class VentasScreen extends StatefulWidget {
   final VoidCallback onChanged;
   final ValueChanged<int> onGoTab;
@@ -2438,4 +2433,3 @@ class _AgendaComercialScreenState extends State<AgendaComercialScreen> {
     );
   }
 }
-
