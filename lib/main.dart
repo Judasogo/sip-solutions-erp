@@ -25,13 +25,14 @@ InputDecoration appInputDecoration({
   String? label,
   String? hint,
   Widget? prefixIcon,
+  Color fillColor = AppColors.inputBg,
 }) {
   return InputDecoration(
     labelText: label,
     hintText: hint,
     prefixIcon: prefixIcon,
     filled: true,
-    fillColor: AppColors.inputBg,
+    fillColor: fillColor,
     border: OutlineInputBorder(
       borderRadius: BorderRadius.circular(12),
       borderSide: BorderSide.none,
@@ -81,6 +82,7 @@ class DatabaseHelper {
       path,
       version: 1,
       onCreate: _createDB,
+      onOpen: _onOpenDB,
     );
   }
 
@@ -119,6 +121,16 @@ class DatabaseHelper {
         fecha TEXT NOT NULL
       )
     ''');
+  }
+
+  Future<void> _onOpenDB(Database db) async {
+    await _createDB(db, 1);
+
+    final columns = await db.rawQuery('PRAGMA table_info(clientes)');
+    final hasRol = columns.any((col) => col['name'] == 'rol');
+    if (!hasRol) {
+      await db.execute("ALTER TABLE clientes ADD COLUMN rol TEXT DEFAULT 'N/A'");
+    }
   }
 
   Future<List<RowMap>> getContactos({
@@ -374,41 +386,90 @@ class DashboardScreen extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            _HeaderCard(
-              perfilActivo: perfilActivo,
-              onCambiarPerfil: onCambiarPerfil,
-            ),
-            const SizedBox(height: 16),
-            if (!esAdmin)
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: Colors.white10),
-                ),
-                child: const Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Text('ERP', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Icon(Icons.badge_outlined, color: AppColors.primary, size: 20),
-                        SizedBox(width: 8),
-                        Text(
-                          'Vista Operativa de Empleado',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        Row(
+                          children: [
+                            const Text(
+                              'ERP Juan',
+                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: Colors.white10,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text('v1.2', style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.circle,
+                              size: 8,
+                              color: esAdmin ? AppColors.success : AppColors.warning,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              esAdmin ? 'Modo Administrador' : 'Modo Empleado',
+                              style: const TextStyle(color: Colors.white70, fontSize: 12),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                    SizedBox(height: 8),
-                    Text(
-                      'Acceso habilitado a Ventas y Stock. Cobros, Kardex y Agenda comercial permanecen reservados para Administrador.',
-                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                  ),
+                  DropdownButtonHideUnderline(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: AppColors.inputBg,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: DropdownButton<String>(
+                        value: perfilActivo,
+                        dropdownColor: AppColors.surface,
+                        style: const TextStyle(fontSize: 12, color: Colors.white),
+                        items: const [
+                          DropdownMenuItem(value: 'Administrador', child: Text('Admin')),
+                          DropdownMenuItem(value: 'Empleado', child: Text('Empleado')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) onCambiarPerfil(val);
+                        },
+                      ),
                     ),
-                  ],
-                ),
-              )
-            else ...[
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            if (esAdmin) ...[
               if (snapshot.connectionState == ConnectionState.waiting)
                 const Padding(
                   padding: EdgeInsets.only(bottom: 12),
@@ -430,7 +491,7 @@ class DashboardScreen extends StatelessWidget {
                     child: _MetricCard(
                       title: 'Ingresos',
                       value: _formatEuro((data['ingresos'] as double?) ?? 0),
-                      subtitle: 'Ventas registradas',
+                      subtitle: 'Ventas totales',
                       icon: Icons.euro,
                       accent: AppColors.success,
                     ),
@@ -444,7 +505,7 @@ class DashboardScreen extends StatelessWidget {
                     child: _MetricCard(
                       title: 'Valor Stock',
                       value: _formatEuro((data['valorStock'] as double?) ?? 0),
-                      subtitle: 'Inventario a PVP',
+                      subtitle: 'Inventario activo',
                       icon: Icons.inventory_2,
                       accent: AppColors.primary,
                     ),
@@ -461,108 +522,39 @@ class DashboardScreen extends StatelessWidget {
                   ),
                 ],
               ),
+            ] else ...[
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: Colors.white10),
+                ),
+                child: const Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.badge_outlined, color: AppColors.primary, size: 20),
+                        SizedBox(width: 8),
+                        Text(
+                          'Acceso Operativo (Empleado)',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Puedes registrar ventas y consultar el inventario disponible desde la barra inferior.',
+                      style: TextStyle(color: Colors.white70, fontSize: 13),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ],
         );
       },
-    );
-  }
-}
-
-class _HeaderCard extends StatelessWidget {
-  final String perfilActivo;
-  final ValueChanged<String> onCambiarPerfil;
-
-  const _HeaderCard({
-    required this.perfilActivo,
-    required this.onCambiarPerfil,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final esAdmin = perfilActivo == 'Administrador';
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white10),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: const Text('ERP', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'ERP Juan',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.white10,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text('v1.2', style: TextStyle(fontSize: 11)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Icon(
-                      Icons.circle,
-                      size: 8,
-                      color: esAdmin ? AppColors.success : AppColors.warning,
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Modo $perfilActivo',
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          DropdownButtonHideUnderline(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: AppColors.inputBg,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.white12),
-              ),
-              child: DropdownButton<String>(
-                value: perfilActivo,
-                dropdownColor: AppColors.surface,
-                style: const TextStyle(fontSize: 12, color: Colors.white),
-                items: const [
-                  DropdownMenuItem(value: 'Administrador', child: Text('Admin')),
-                  DropdownMenuItem(value: 'Empleado', child: Text('Empleado')),
-                ],
-                onChanged: (val) {
-                  if (val != null) onCambiarPerfil(val);
-                },
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -713,81 +705,93 @@ class _VentasScreenState extends State<VentasScreen> {
               style: TextStyle(color: Colors.white60, fontSize: 12),
             ),
             const SizedBox(height: 16),
-            TextFormField(
-              controller: _clienteCtrl,
-              decoration: appInputDecoration(
-                label: 'Cliente / Referencia',
-                hint: 'Nombre o cliente de mostrador',
-                prefixIcon: const Icon(Icons.person_outline),
-              ),
-              validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Indica el cliente o referencia' : null,
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _productoIdCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: appInputDecoration(label: 'ID Producto'),
-                    validator: (v) {
-                      final n = int.tryParse((v ?? '').trim());
-                      return (n == null || n <= 0) ? 'ID inválido' : null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _cantidadCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: appInputDecoration(label: 'Cantidad'),
-                    validator: (v) {
-                      final n = int.tryParse((v ?? '').trim());
-                      return (n == null || n <= 0) ? 'Mínimo 1' : null;
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _precioCtrl,
-                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                    decoration: appInputDecoration(label: 'Precio unitario (€)'),
-                    validator: (v) {
-                      final p = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
-                      return (p == null || p <= 0) ? 'Precio inválido' : null;
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<String>(
-                    value: _estadoPago,
-                    dropdownColor: AppColors.surface,
-                    decoration: appInputDecoration(label: 'Estado de cobro'),
-                    items: const [
-                      DropdownMenuItem(value: 'Pagado', child: Text('Pagado')),
-                      DropdownMenuItem(value: 'Pendiente', child: Text('Pendiente')),
-                    ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _estadoPago = val);
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
             Container(
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: AppColors.surface,
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.white10),
+              ),
+              child: Column(
+                children: [
+                  TextFormField(
+                    controller: _clienteCtrl,
+                    decoration: appInputDecoration(
+                      label: 'Nombre del Cliente',
+                      hint: 'Cliente o referencia de venta',
+                      prefixIcon: const Icon(Icons.person_outline, color: Colors.white54),
+                    ),
+                    validator: (v) =>
+                        (v == null || v.trim().isEmpty) ? 'Campo requerido' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _productoIdCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: appInputDecoration(label: 'ID Producto'),
+                          validator: (v) {
+                            final n = int.tryParse((v ?? '').trim());
+                            return (n == null || n <= 0) ? 'ID inválido' : null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _cantidadCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: appInputDecoration(label: 'Cantidad'),
+                          validator: (v) {
+                            final n = int.tryParse((v ?? '').trim());
+                            return (n == null || n <= 0) ? 'Mínimo 1' : null;
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextFormField(
+                          controller: _precioCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: appInputDecoration(label: 'Precio Unitario (€)'),
+                          validator: (v) {
+                            final p = double.tryParse((v ?? '').trim().replaceAll(',', '.'));
+                            return (p == null || p <= 0) ? 'Precio inválido' : null;
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: _estadoPago,
+                          dropdownColor: AppColors.surface,
+                          decoration: appInputDecoration(label: 'Estado de cobro'),
+                          items: const [
+                            DropdownMenuItem(value: 'Pagado', child: Text('Pagado')),
+                            DropdownMenuItem(value: 'Pendiente', child: Text('Pendiente')),
+                          ],
+                          onChanged: (val) {
+                            if (val != null) setState(() => _estadoPago = val);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
                 border: Border.all(color: Colors.white10),
               ),
               child: Row(
@@ -814,7 +818,7 @@ class _VentasScreenState extends State<VentasScreen> {
                   color: _ultimoFeedback!.startsWith('Error')
                       ? Colors.red.withValues(alpha: 0.15)
                       : AppColors.success.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(10),
+                  borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
                   _ultimoFeedback!,
@@ -908,7 +912,8 @@ class _StockScreenState extends State<StockScreen> {
               decoration: appInputDecoration(
                 hint: 'Buscar producto por nombre...',
                 prefixIcon: const Icon(Icons.search, color: Colors.white54),
-              ).copyWith(fillColor: AppColors.surface),
+                fillColor: AppColors.surface,
+              ),
             ),
             const SizedBox(height: 10),
             Row(
@@ -1196,7 +1201,8 @@ class _AgendaComercialScreenState extends State<AgendaComercialScreen> {
             decoration: appInputDecoration(
               hint: 'Buscar por nombre o teléfono...',
               prefixIcon: const Icon(Icons.search, color: Colors.white54),
-            ).copyWith(fillColor: AppColors.surface),
+              fillColor: AppColors.surface,
+            ),
           ),
           const SizedBox(height: 12),
           Expanded(
