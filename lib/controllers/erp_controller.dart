@@ -56,9 +56,9 @@ class ErpController {
 
   Future<void> removeProduct(int id) => _db.deleteProduct(id);
 
-  Future> restockProduct(int id) => _db.restockToMinimum(id);
+  Future<JsonMap> restockProduct(int id) => _db.restockToMinimum(id);
 
-  Future> registrarVenta({
+  Future<JsonMap> registrarVenta({
     required int productoId,
     required int cantidad,
     required double precioUnitarioConIva,
@@ -74,7 +74,7 @@ class ErpController {
     );
   }
 
-  Future> registrarCompra({
+  Future<JsonMap> registrarCompra({
     required int productoId,
     required int cantidad,
     required double costeUnitarioConIva,
@@ -94,7 +94,6 @@ class ErpController {
 
   Future<void> eliminarMovimiento(int movId) => _db.revertAndDeleteTransaction(movId);
 
-  // Filtro estricto por operación
   Future<List<ContactModel>> getContactosParaVentas() {
     return _db.getContacts(categoriasPermitidas: const ['Cliente', 'Colaborador']);
   }
@@ -144,10 +143,11 @@ class ErpController {
       return !dt.isBefore(desde);
     }
 
-    final prodMap = <int, Product>{
-      for (final p in productos)
-        if (p.id != null) p.id!: p,
-    };
+    final prodMap = <int, Product>{};
+    for (final p in productos) {
+      final id = p.id;
+      if (id != null) prodMap[id] = p;
+    }
 
     double porCobrar = 0;
     double ingresos = 0;
