@@ -5,6 +5,11 @@ import '../models/product.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
 
+double parseEuro(String raw) {
+  final cleaned = raw.trim().replaceAll('€', '').replaceAll(' ', '').replaceAll(',', '.');
+  return double.tryParse(cleaned) ?? 0.0;
+}
+
 class FormScreen extends StatefulWidget {
   final VoidCallback onChanged;
   final ValueChanged<int> onGoTab;
