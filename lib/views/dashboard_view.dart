@@ -5,6 +5,16 @@ import '../models/product.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
 
+class _DashboardBundle {
+  final DashboardSummary summary;
+  final List<TransactionModel> movimientos;
+
+  const _DashboardBundle({
+    required this.summary,
+    required this.movimientos,
+  });
+}
+
 class DashboardView extends StatefulWidget {
   final String perfil;
   final ValueChanged<String> onPerfilChanged;
@@ -26,13 +36,10 @@ class DashboardView extends StatefulWidget {
 }
 
 class _DashboardViewState extends State<DashboardView> {
-  Future<JsonMap> _cargarDashboardCompleto() async {
+  Future<_DashboardBundle> _cargarDashboardCompleto() async {
     final summary = await ErpController.instance.getDashboardSummary(periodo: 'Este mes');
     final movimientos = await ErpController.instance.getMovimientos();
-    return {
-      'summary': summary,
-      'movimientos': movimientos,
-    };
+    return _DashboardBundle(summary: summary, movimientos: movimientos);
   }
 
   List<_MonthlyPoint> _calcularSerieMensual(List<TransactionModel> movimientos) {
@@ -59,13 +66,14 @@ class _DashboardViewState extends State<DashboardView> {
   Widget build(BuildContext context) {
     final esAdmin = widget.perfil == 'Administrador';
 
-    return FutureBuilder<JsonMap>(
+    return FutureBuilder<_DashboardBundle>(
       future: _cargarDashboardCompleto(),
       builder: (context, snapshot) {
-        final data = snapshot.data ?? {};
-        final d = (data['summary'] as DashboardSummary?) ?? const DashboardSummary();
-        final movimientos = (data['movimientos'] as List<TransactionModel>?) ?? const <TransactionModel>[];
+        final bundle = snapshot.data;
+        final d = bundle?.summary ?? const DashboardSummary();
+        final movimientos = bundle?.movimientos ?? const <TransactionModel>[];
         final serieMensual = _calcularSerieMensual(movimientos);
+
 
         return RefreshIndicator(
           onRefresh: () async => widget.onRefresh(),
