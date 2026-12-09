@@ -4,6 +4,8 @@ import 'package:sqflite/sqflite.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 
+typedef JsonMap = Map<String, dynamic>;
+
 class DatabaseHelper {
   DatabaseHelper._init();
   static final DatabaseHelper instance = DatabaseHelper._init();
@@ -124,7 +126,7 @@ class DatabaseHelper {
     await db.delete('productos', where: 'id = ?', whereArgs: [id]);
   }
 
-  Future> registerSale({
+  Future<JsonMap> registerSale({
     required int productoId,
     required int cantidad,
     required double precioUnitarioConIva,
@@ -165,7 +167,7 @@ class DatabaseHelper {
     });
   }
 
-  Future> registerPurchase({
+  Future<JsonMap> registerPurchase({
     required int productoId,
     required int cantidad,
     required double costeUnitarioConIva,
@@ -183,10 +185,10 @@ class DatabaseHelper {
       final prod = Product.fromMap(rows.first);
       final nuevoStock = prod.stock + cantidad;
 
-      final updateData = <String, dynamic>{
+      final updateData = JsonMap.from({
         'stock': nuevoStock,
         'coste': costeBase,
-      };
+      });
       if (proveedorNombre != null && proveedorNombre.trim().isNotEmpty) {
         updateData['proveedor'] = proveedorNombre.trim();
       }
@@ -211,7 +213,7 @@ class DatabaseHelper {
     });
   }
 
-  Future> restockToMinimum(int productoId) async {
+  Future<JsonMap> restockToMinimum(int productoId) async {
     final db = await database;
     return db.transaction((txn) async {
       final rows = await txn.query('productos', where: 'id = ?', whereArgs: [productoId], limit: 1);
@@ -315,14 +317,17 @@ class DatabaseHelper {
     final pRows = await db.query('productos');
     final cRows = await db.query('clientes');
 
-    final prodMap = <int, String>{
-      for (final r in pRows)
-        if (r['id'] != null) r['id'] as int: (r['nombre'] ?? '').toString(),
-    };
-    final contMap = <int, String>{
-      for (final r in cRows)
-        if (r['id'] != null) r['id'] as int: (r['nombre'] ?? '').toString(),
-    };
+    final prodMap = <int, String>{};
+    for (final r in pRows) {
+      final id = r['id'];
+      if (id is int) prodMap[id] = (r['nombre'] ?? '').toString();
+    }
+
+    final contMap = <int, String>{};
+    for (final r in cRows) {
+      final id = r['id'];
+      if (id is int) contMap[id] = (r['nombre'] ?? '').toString();
+    }
 
     return movRows.map((m) {
       final pid = m['producto_id'] as int?;
