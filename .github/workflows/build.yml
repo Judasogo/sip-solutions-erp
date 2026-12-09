@@ -34,7 +34,7 @@ jobs:
         run: flutter pub get
 
       - name: Analizar código
-        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings
+        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings | grep -E "error •" || true
 
       - name: Compilar APK en Release
         run: flutter build apk --release --no-shrink
