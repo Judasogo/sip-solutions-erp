@@ -35,8 +35,7 @@ jobs:
 
       - name: Compilar APK en Release
 
-        run: 
-flutter build apk --release --no-shrink
+        run: flutter build apk --release --no-shrink
 
       - name: Renombrar APK resultante
         run: |
