@@ -34,7 +34,10 @@ jobs:
         run: flutter pub get
 
       - name: Compilar APK en Release
-        run: flutter build apk --release --no-shrink
+
+        run: 
+flutter analyze --no-fatal-infos
+flutter build apk --release --no-shrink
 
       - name: Renombrar APK resultante
         run: |
