@@ -303,6 +303,17 @@ class DatabaseHelper {
     return db.insert('clientes', contact.toMap());
   }
 
+  Future<void> updateContact(ContactModel contact) async {
+    if (contact.id == null) return;
+    final db = await database;
+    await db.update(
+      'clientes',
+      contact.toMap(),
+      where: 'id = ?',
+      whereArgs: [contact.id],
+    );
+  }
+
   Future<void> deleteContact(int id) async {
     final db = await database;
     await db.delete('clientes', where: 'id = ?', whereArgs: [id]);
