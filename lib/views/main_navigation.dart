@@ -1,50 +1,92 @@
 import 'package:flutter/material.dart';
-import 'dashboard_view.dart';
-import 'generic_module_view.dart';
 
-class MainNavigation extends StatefulWidget {
-  const MainNavigation({super.key});
+import 'clientes_view.dart';
+import 'cobros_view.dart';
+import 'dashboard_view.dart';
+import 'form_screen.dart';
+import 'generic_module_view.dart';
+import 'kardex_view.dart';
+import 'stock_view.dart';
+
+class MainNavigationScreen extends StatefulWidget {
+  const MainNavigationScreen({super.key});
 
   @override
-  State<MainNavigation> createState() => _MainNavigationState();
+  State<MainNavigationScreen> createState() => _MainNavigationScreenState();
 }
 
-class _MainNavigationState extends State<MainNavigation> {
-  int _currentIndex = 0;
+class _MainNavigationScreenState extends State<MainNavigationScreen> {
+  int _tabIndex = 0;
+  String _perfil = 'Administrador';
+  int _tick = 0;
 
-  final List<Widget> _screens = [
-    const DashboardView(),
-    const GenericModuleView(moduleTitle: 'Módulo de Cobros y Créditos', filterType: 'COBRO'),
-    const GenericModuleView(moduleTitle: 'Módulo de Stock e Inventario', filterType: 'PRODUCTO'),
-    const GenericModuleView(moduleTitle: 'Kardex de Movimientos', filterType: null),
-    const GenericModuleView(moduleTitle: 'Gestión de Clientes', filterType: 'VENTA'),
-  ];
+  void _refreshAll() => setState(() => _tick++);
+  void _goTab(int index) => setState(() => _tabIndex = index);
 
   @override
   Widget build(BuildContext context) {
+    final esAdmin = _perfil == 'Administrador';
+    final safeIndex = _tabIndex.clamp(0, 5);
+
+    final pages = <Widget>[
+      DashboardView(
+        key: ValueKey('dash_$_tick'),
+        perfil: _perfil,
+        onPerfilChanged: (p) {
+          setState(() {
+            _perfil = p;
+            if (p == 'Empleado' && _tabIndex > 2) _tabIndex = 0;
+          });
+        },
+        onNavigateTab: _goTab,
+        onRefresh: _refreshAll,
+      ),
+      FormScreen(
+        key: ValueKey('form_$_tick'),
+        onChanged: _refreshAll,
+        onGoTab: _goTab,
+      ),
+      StockView(
+        key: ValueKey('stock_$_tick'),
+        onChanged: _refreshAll,
+        onGoTab: _goTab,
+      ),
+      if (esAdmin) ...[
+        CobrosView(key: ValueKey('cobros_$_tick'), onChanged: _refreshAll),
+        KardexView(key: ValueKey('kardex_$_tick')),
+        ClientesView(key: ValueKey('clientes_$_tick')),
+      ],
+    ];
+
+    final activePage = safeIndex < pages.length ? pages[safeIndex] : pages.first;
+
     return Scaffold(
-      body: _screens[_currentIndex],
-      bottomNavigationBar: Container(
-        decoration: BoxDecoration(
-          border: Border(top: BorderSide(color: Colors.white.withOpacity(0.06), width: 1)),
-        ),
-        child: BottomNavigationBar(
-          currentIndex: _currentIndex,
-          onTap: (index) => setState(() => _currentIndex = index),
-          backgroundColor: const Color(0xFF0b0f19),
-          selectedItemColor: Colors.blueAccent,
-          unselectedItemColor: Colors.grey,
-          type: BottomNavigationBarType.fixed,
-          selectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-          unselectedLabelStyle: const TextStyle(fontSize: 10),
-          items: const [
-            BottomNavigationBarItem(icon: Icon(Icons.dashboard_outlined), label: 'Inicio'),
-            BottomNavigationBarItem(icon: Icon(Icons.schedule), label: 'Cobros'),
-            BottomNavigationBarItem(icon: Icon(Icons.inventory_2_outlined), label: 'Stock'),
-            BottomNavigationBarItem(icon: Icon(Icons.receipt_long), label: 'Kardex'),
-            BottomNavigationBarItem(icon: Icon(Icons.people_outline), label: 'Clientes'),
-          ],
-        ),
+      body: SafeArea(child: activePage),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: safeIndex < pages.length ? safeIndex : 0,
+        onTap: (i) {
+          if (!esAdmin && i > 2) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(content: Text('Sección reservada para Administrador')),
+            );
+            return;
+          }
+          _goTab(i);
+        },
+        type: BottomNavigationBarType.fixed,
+        backgroundColor: AppColors.navBg,
+        selectedItemColor: AppColors.primaryBright,
+        unselectedItemColor: AppColors.textMuted,
+        selectedFontSize: 11,
+        unselectedFontSize: 11,
+        items: const [
+          BottomNavigationBarItem(icon: Icon(Icons.home_rounded), label: 'Inicio'),
+          BottomNavigationBarItem(icon: Icon(Icons.receipt_long_rounded), label: 'Operar'),
+          BottomNavigationBarItem(icon: Icon(Icons.sell_rounded), label: 'Stock'),
+          BottomNavigationBarItem(icon: Icon(Icons.schedule_rounded), label: 'Cobros'),
+          BottomNavigationBarItem(icon: Icon(Icons.swap_vert_rounded), label: 'Kardex'),
+          BottomNavigationBarItem(icon: Icon(Icons.people_alt_rounded), label: 'Clientes'),
+        ],
       ),
     );
   }
