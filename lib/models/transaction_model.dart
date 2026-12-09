@@ -1,55 +1,118 @@
-class TransactionModel {
+class ContactModel {
   final int? id;
-  final String type; // 'VENTA', 'COMPRA', 'COBRO', 'PRODUCTO'
-  final String client;
-  final String clientType;
-  final double amount;
-  final double paidAmount;
-  final String paymentMode;
-  final bool hasDelivery;
-  final String status;
-  final String date;
+  final String nombre;
+  final String categoria; // 'Cliente' | 'Colaborador' | 'Proveedor'
+  final String telefono;
+  final String notas;
+  final String rol;
 
-  TransactionModel({
+  const ContactModel({
     this.id,
-    required this.type,
-    required this.client,
-    required this.clientType,
-    required this.amount,
-    required this.paidAmount,
-    required this.paymentMode,
-    required this.hasDelivery,
-    required this.status,
-    required this.date,
+    required this.nombre,
+    required this.categoria,
+    this.telefono = '',
+    this.notas = '',
+    this.rol = 'N/A',
   });
+
+  bool get esProveedor => categoria == 'Proveedor';
+  bool get esColaborador => categoria == 'Colaborador';
+  bool get esCliente => categoria == 'Cliente';
+  bool get aplicaEnVentas => categoria == 'Cliente' || categoria == 'Colaborador';
+
+  factory ContactModel.fromMap(Map<String, dynamic> map) {
+    return ContactModel(
+      id: map['id'] as int?,
+      nombre: (map['nombre'] ?? '').toString(),
+      categoria: (map['categoria'] ?? 'Cliente').toString(),
+      telefono: (map['telefono'] ?? '').toString(),
+      notas: (map['notas'] ?? '').toString(),
+      rol: (map['rol'] ?? 'N/A').toString(),
+    );
+  }
 
   Map<String, dynamic> toMap() {
     return {
-      'id': id,
-      'type': type,
-      'client': client,
-      'client_type': clientType,
-      'amount': amount,
-      'paid_amount': paidAmount,
-      'payment_mode': paymentMode,
-      'has_delivery': hasDelivery ? 1 : 0,
-      'status': status,
-      'date': date,
+      if (id != null) 'id': id,
+      'nombre': nombre,
+      'categoria': categoria,
+      'telefono': telefono,
+      'notas': notas,
+      'rol': rol,
     };
   }
+}
 
-  factory TransactionModel.fromMap(Map<String, dynamic> map) {
+class TransactionModel {
+  final int? id;
+  final String tipo; // 'VENTA' | 'COMPRA' | 'AJUSTE'
+  final int? productoId;
+  final int? contactoId;
+  final int cantidad;
+  final double totalConIva;
+  final String estadoPago; // 'Pagado' | 'Pendiente'
+  final String fechaIso;
+  final String productoNombre;
+  final String contactoNombre;
+
+  const TransactionModel({
+    this.id,
+    required this.tipo,
+    this.productoId,
+    this.contactoId,
+    required this.cantidad,
+    required this.totalConIva,
+    required this.estadoPago,
+    required this.fechaIso,
+    this.productoNombre = 'General',
+    this.contactoNombre = 'Mostrador',
+  });
+
+  bool get isVenta => tipo == 'VENTA';
+  bool get isCompra => tipo == 'COMPRA';
+  bool get estaPendienteCobro => isVenta && estadoPago != 'Pagado';
+  String get fechaCorta => fechaIso.split('T').first;
+
+  factory TransactionModel.fromMap(
+    Map<String, dynamic> map, {
+    String productoNombre = 'General',
+    String contactoNombre = 'Mostrador',
+  }) {
     return TransactionModel(
-      id: map['id'],
-      type: map['type'] ?? '',
-      client: map['client'] ?? '',
-      clientType: map['client_type'] ?? '',
-      amount: map['amount'] ?? 0.0,
-      paidAmount: map['paid_amount'] ?? 0.0,
-      paymentMode: map['payment_mode'] ?? 'Contado',
-      hasDelivery: map['has_delivery'] == 1,
-      status: map['status'] ?? 'Activa',
-      date: map['date'] ?? '',
+      id: map['id'] as int?,
+      tipo: (map['tipo'] ?? '').toString(),
+      productoId: map['producto_id'] as int?,
+      contactoId: map['contacto_id'] as int?,
+      cantidad: (map['cantidad'] as int?) ?? 0,
+      totalConIva: ((map['total'] as num?)?.toDouble() ?? 0.0),
+      estadoPago: (map['estado_pago'] ?? 'Pagado').toString(),
+      fechaIso: (map['fecha'] ?? '').toString(),
+      productoNombre: productoNombre,
+      contactoNombre: contactoNombre,
     );
   }
+}
+
+class DashboardSummary {
+  final double porCobrarConIva;
+  final double ingresosConIva;
+  final double comprasConIva;
+  final double margenBrutoConIva;
+  final double valorStockConIva;
+  final int stockBajoCount;
+  final int ventasCount;
+  final int comprasCount;
+  final List<TransactionModel> pendientes;
+
+  const DashboardSummary({
+    this.porCobrarConIva = 0,
+    this.ingresosConIva = 0,
+    this.comprasConIva = 0,
+    this.margenBrutoConIva = 0,
+    this.valorStockConIva = 0,
+    this.stockBajoCount = 0,
+    this.ventasCount = 0,
+    this.comprasCount = 0,
+    this.pendientes = const [],
+  });
 }
