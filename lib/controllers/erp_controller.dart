@@ -1,191 +1,197 @@
-import 'package:path/path.dart';
-import 'package:sqflite/sqflite.dart';
+import '../database/database_helper.dart';
+import '../models/product.dart';
 import '../models/transaction_model.dart';
 
 class ErpController {
-  static final ErpController instance = ErpController._init();
-  static Database? _database;
-
   ErpController._init();
+  static final ErpController instance = ErpController._init();
 
-  Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDB('erp_juan_v2.db');
-    return _database!;
+  final DatabaseHelper _db = DatabaseHelper.instance;
+
+  Future<List<Product>> getProducts() => _db.getProducts();
+
+  Future<int> addProductConIva({
+    required String nombre,
+    required String proveedor,
+    required int stock,
+    required int stockMinimo,
+    required double costeConIva,
+    required double pvpConIva,
+    required double colaboradorConIva,
+  }) {
+    final product = Product(
+      nombre: nombre.trim(),
+      proveedor: proveedor.trim(),
+      stock: stock < 0 ? 0 : stock,
+      stockMinimo: stockMinimo < 0 ? 0 : stockMinimo,
+      costeBase: sinIva(costeConIva),
+      precioPvpBase: sinIva(pvpConIva),
+      precioColaboradorBase: sinIva(colaboradorConIva),
+    );
+    return _db.insertProduct(product);
   }
 
-  Future<Database> _initDB(String filePath) async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, filePath);
-    return await openDatabase(
-      path,
-      version: 2,
-      onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE transactions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            type TEXT,
-            client TEXT,
-            client_type TEXT,
-            amount REAL,
-            paid_amount REAL,
-            payment_mode TEXT,
-            has_delivery INTEGER,
-            status TEXT,
-            date TEXT
-          )
-        ''');
+  Future<void> editProductConIva({
+    required int id,
+    required String nombre,
+    required String proveedor,
+    required int stock,
+    required int stockMinimo,
+    required double costeConIva,
+    required double pvpConIva,
+    required double colaboradorConIva,
+  }) {
+    final product = Product(
+      id: id,
+      nombre: nombre.trim(),
+      proveedor: proveedor.trim(),
+      stock: stock < 0 ? 0 : stock,
+      stockMinimo: stockMinimo < 0 ? 0 : stockMinimo,
+      costeBase: sinIva(costeConIva),
+      precioPvpBase: sinIva(pvpConIva),
+      precioColaboradorBase: sinIva(colaboradorConIva),
+    );
+    return _db.updateProduct(product);
+  }
 
-        String fechaHoy = DateTime.now().toString().substring(0, 10);
+  Future<void> removeProduct(int id) => _db.deleteProduct(id);
 
-        await db.insert('transactions', {
-          'type': 'PRODUCTO',
-          'client': 'Mónaco',
-          'client_type': 'General',
-          'amount': 90.0,
-          'paid_amount': 70.0,
-          'payment_mode': '37.00',
-          'has_delivery': 0,
-          'status': 'Activo',
-          'date': fechaHoy,
-        });
-        await db.insert('transactions', {
-          'type': 'PRODUCTO',
-          'client': 'Tíbet',
-          'client_type': 'General',
-          'amount': 0.0,
-          'paid_amount': 0.0,
-          'payment_mode': '0.00',
-          'has_delivery': 0,
-          'status': 'Stock Bajo',
-          'date': fechaHoy,
-        });
-        await db.insert('transactions', {
-          'type': 'PRODUCTO',
-          'client': 'Granada',
-          'client_type': 'General',
-          'amount': 0.0,
-          'paid_amount': 0.0,
-          'payment_mode': '0.00',
-          'has_delivery': 0,
-          'status': 'Stock Bajo',
-          'date': fechaHoy,
-        });
-      },
+  Future> restockProduct(int id) => _db.restockToMinimum(id);
+
+  Future> registrarVenta({
+    required int productoId,
+    required int cantidad,
+    required double precioUnitarioConIva,
+    required String estadoPago,
+    int? contactoId,
+  }) {
+    return _db.registerSale(
+      productoId: productoId,
+      cantidad: cantidad,
+      precioUnitarioConIva: precioUnitarioConIva,
+      estadoPago: estadoPago,
+      contactoId: contactoId,
     );
   }
 
-  Future<List<TransactionModel>> getTransactions([String? typeFilter]) async {
-    final db = await instance.database;
-    final result = typeFilter == null || typeFilter == 'TODOS'
-        ? await db.query('transactions', orderBy: 'id DESC')
-        : await db.query('transactions', where: 'type = ?', whereArgs: [typeFilter], orderBy: 'id DESC');
-    return result.map((json) => TransactionModel.fromMap(json)).toList();
-  }
-
-  Future<List<TransactionModel>> getPendingCobros() async {
-    final db = await instance.database;
-    final result = await db.query(
-      'transactions',
-      where: 'type = ? AND status != ?',
-      whereArgs: ['COBRO', 'Cobrado'],
-      orderBy: 'id DESC',
+  Future> registrarCompra({
+    required int productoId,
+    required int cantidad,
+    required double costeUnitarioConIva,
+    required String estadoPago,
+    int? proveedorId,
+    String? proveedorNombre,
+  }) {
+    return _db.registerPurchase(
+      productoId: productoId,
+      cantidad: cantidad,
+      costeUnitarioConIva: costeUnitarioConIva,
+      estadoPago: estadoPago,
+      proveedorId: proveedorId,
+      proveedorNombre: proveedorNombre,
     );
-    return result.map((json) => TransactionModel.fromMap(json)).toList();
   }
 
-  Future<int> insertTransaction(TransactionModel transaction) async {
-    final db = await instance.database;
+  Future<void> eliminarMovimiento(int movId) => _db.revertAndDeleteTransaction(movId);
 
-    if (transaction.type == 'PRODUCTO') {
-      final existing = await db.query(
-        'transactions',
-        where: 'type = ? AND LOWER(client) = ?',
-        whereArgs: ['PRODUCTO', transaction.client.toLowerCase()],
-      );
-      if (existing.isNotEmpty) {
-        return await db.update(
-          'transactions',
-          transaction.toMap(),
-          where: 'id = ?',
-          whereArgs: [existing.first['id']],
-        );
+  // Filtro estricto por operación
+  Future<List<ContactModel>> getContactosParaVentas() {
+    return _db.getContacts(categoriasPermitidas: const ['Cliente', 'Colaborador']);
+  }
+
+  Future<List<ContactModel>> getProveedoresParaCompras() {
+    return _db.getContacts(categoriasPermitidas: const ['Proveedor']);
+  }
+
+  Future<List<ContactModel>> getContactosAgenda({String? categoria, String? query}) {
+    return _db.getContacts(categoria: categoria, query: query);
+  }
+
+  Future<int> addContacto(ContactModel contact) => _db.insertContact(contact);
+
+  Future<void> removeContacto(int id) => _db.deleteContact(id);
+
+  Future<List<TransactionModel>> getMovimientos({String? tipo}) => _db.getTransactions(tipo: tipo);
+
+  Future<List<TransactionModel>> getCobrosPendientes() async {
+    final ventas = await _db.getTransactions(tipo: 'VENTA');
+    return ventas.where((v) => v.estaPendienteCobro).toList();
+  }
+
+  Future<void> cobrarVenta(int movId) => _db.markAsPaid(movId);
+
+  Future<DashboardSummary> getDashboardSummary({String periodo = 'Este mes'}) async {
+    final productos = await getProducts();
+    final movimientos = await getMovimientos();
+
+    DateTime? desde;
+    final now = DateTime.now();
+    if (periodo == 'Hoy') {
+      desde = DateTime(now.year, now.month, now.day);
+    } else if (periodo == 'Esta semana') {
+      final lunes = now.subtract(Duration(days: now.weekday - 1));
+      desde = DateTime(lunes.year, lunes.month, lunes.day);
+    } else if (periodo == 'Este mes') {
+      desde = DateTime(now.year, now.month, 1);
+    } else if (periodo == 'Este año') {
+      desde = DateTime(now.year, 1, 1);
+    }
+
+    bool dentroPeriodo(String iso) {
+      if (desde == null) return true;
+      final dt = DateTime.tryParse(iso);
+      if (dt == null) return true;
+      return !dt.isBefore(desde);
+    }
+
+    final prodMap = <int, Product>{
+      for (final p in productos)
+        if (p.id != null) p.id!: p,
+    };
+
+    double porCobrar = 0;
+    double ingresos = 0;
+    double compras = 0;
+    double margen = 0;
+    int ventasCount = 0;
+    int comprasCount = 0;
+    final pendientes = <TransactionModel>[];
+
+    for (final m in movimientos) {
+      if (m.estaPendienteCobro) {
+        porCobrar += m.totalConIva;
+        pendientes.add(m);
       }
-    } else if (transaction.type == 'COMPRA') {
-      final existingProd = await db.query(
-        'transactions',
-        where: 'type = ? AND LOWER(client) = ?',
-        whereArgs: ['PRODUCTO', transaction.client.toLowerCase()],
-      );
-      if (existingProd.isNotEmpty) {
-        double currentPvp = (existingProd.first['amount'] as num?)?.toDouble() ?? 0.0;
-        await db.update(
-          'transactions',
-          {
-            'status': 'Activo',
-            'payment_mode': transaction.amount.toStringAsFixed(2),
-            if (currentPvp <= 0) 'amount': transaction.amount,
-          },
-          where: 'id = ?',
-          whereArgs: [existingProd.first['id']],
-        );
+      if (!dentroPeriodo(m.fechaIso)) continue;
+
+      if (m.isVenta) {
+        ventasCount++;
+        ingresos += m.totalConIva;
+        final costeProd = prodMap[m.productoId]?.costeConIva ?? 0.0;
+        margen += (m.totalConIva - (costeProd * m.cantidad));
+      } else if (m.isCompra) {
+        comprasCount++;
+        compras += m.totalConIva;
       }
     }
 
-    return await db.insert('transactions', transaction.toMap());
-  }
-
-  Future<int> updateProduct(int id, String name, double pvp, double specialPrice, double cost) async {
-    final db = await instance.database;
-    return await db.update(
-      'transactions',
-      {
-        'client': name,
-        'amount': pvp,
-        'paid_amount': specialPrice,
-        'payment_mode': cost.toStringAsFixed(2),
-        'status': pvp > 0 ? 'Activo' : 'Stock Bajo',
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<int> markCobroAsPaid(int id, double amount) async {
-    final db = await instance.database;
-    return await db.update(
-      'transactions',
-      {'status': 'Cobrado', 'paid_amount': amount},
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-  }
-
-  Future<int> deleteTransaction(int id) async {
-    final db = await instance.database;
-    return await db.delete('transactions', where: 'id = ?', whereArgs: [id]);
-  }
-
-  Future<double> getSum(String type) async {
-    final db = await instance.database;
-    if (type == 'COBRO') {
-      final res = await db.rawQuery("SELECT SUM(amount) as total FROM transactions WHERE type = 'COBRO' AND status != 'Cobrado'");
-      return (res.first['total'] as num?)?.toDouble() ?? 0.0;
+    double valorStock = 0;
+    int bajos = 0;
+    for (final p in productos) {
+      valorStock += p.stock * p.pvpConIva;
+      if (p.esStockBajo) bajos++;
     }
-    if (type == 'VENTA') {
-      final resVentas = await db.rawQuery("SELECT SUM(amount) as total FROM transactions WHERE type = 'VENTA'");
-      final resCobrados = await db.rawQuery("SELECT SUM(amount) as total FROM transactions WHERE type = 'COBRO' AND status = 'Cobrado'");
-      double v = (resVentas.first['total'] as num?)?.toDouble() ?? 0.0;
-      double c = (resCobrados.first['total'] as num?)?.toDouble() ?? 0.0;
-      return v + c;
-    }
-    final res = await db.rawQuery('SELECT SUM(amount) as total FROM transactions WHERE type = ?', [type]);
-    return (res.first['total'] as num?)?.toDouble() ?? 0.0;
-  }
 
-  Future<int> getLowStockCount() async {
-    final db = await instance.database;
-    final res = await db.rawQuery("SELECT COUNT(*) as cnt FROM transactions WHERE type = 'PRODUCTO' AND amount <= 0");
-    return (res.first['cnt'] as int?) ?? 0;
+    return DashboardSummary(
+      porCobrarConIva: porCobrar,
+      ingresosConIva: ingresos,
+      comprasConIva: compras,
+      margenBrutoConIva: margen,
+      valorStockConIva: valorStock,
+      stockBajoCount: bajos,
+      ventasCount: ventasCount,
+      comprasCount: comprasCount,
+      pendientes: pendientes,
+    );
   }
 }
