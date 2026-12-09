@@ -1,75 +1,59 @@
 import 'package:flutter/material.dart';
-import '../controllers/erp_controller.dart';
-import '../models/transaction_model.dart';
 
-class GenericModuleView extends StatefulWidget {
-  final String moduleTitle;
-  final String? filterType;
-
-  const GenericModuleView({super.key, required this.moduleTitle, this.filterType});
-
-  @override
-  State<GenericModuleView> createState() => _GenericModuleViewState();
+class AppColors {
+  static const bg = Color(0xFF070B14);
+  static const navBg = Color(0xFF090E1A);
+  static const surface = Color(0xFF101827);
+  static const surfaceAlt = Color(0xFF152033);
+  static const inputBg = Color(0xFF0B1220);
+  static const border = Color(0xFF1E293B);
+  static const primary = Color(0xFF2563EB);
+  static const primaryBright = Color(0xFF3B82F6);
+  static const emerald = Color(0xFF10B981);
+  static const teal = Color(0xFF14B8A6);
+  static const amber = Color(0xFFF59E0B);
+  static const danger = Color(0xFFEF4444);
+  static const textMuted = Color(0xFF94A3B8);
 }
 
-class _GenericModuleViewState extends State<GenericModuleView> {
-  List<TransactionModel> items = [];
+InputDecoration uiInput({
+  String? label,
+  String? hint,
+  Widget? prefixIcon,
+  Color fillColor = AppColors.inputBg,
+}) {
+  return InputDecoration(
+    labelText: label,
+    hintText: hint,
+    hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 13),
+    labelStyle: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+    prefixIcon: prefixIcon,
+    filled: true,
+    fillColor: fillColor,
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+    border: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: AppColors.border),
+    ),
+    enabledBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: AppColors.border),
+    ),
+    focusedBorder: OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: const BorderSide(color: AppColors.primaryBright, width: 1.4),
+    ),
+  );
+}
 
-  @override
-  void initState() {
-    super.initState();
-    loadModuleData();
-  }
-
-  Future<void> loadModuleData() async {
-    final list = await ErpController.instance.getTransactions(widget.filterType);
-    setState(() {
-      items = list;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.moduleTitle, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        backgroundColor: const Color(0xFF0b0f19),
-        elevation: 0,
-        actions: [
-          IconButton(icon: const Icon(Icons.refresh, size: 20), onPressed: loadModuleData),
-        ],
-      ),
-      body: items.isEmpty
-          ? Center(
-              child: Text(
-                'No hay registros en ${widget.moduleTitle}',
-                style: const TextStyle(color: Colors.grey, fontSize: 13),
-              ),
-            )
-          : ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: items.length,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF111827),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.white.withOpacity(0.06)),
-                  ),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    title: Text(item.client, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Colors.white)),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text('Modo: ${item.paymentMode} • ${item.date}', style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                    ),
-                    trailing: Text('\$${item.amount.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.greenAccent, fontSize: 15)),
-                  ),
-                );
-              },
-            ),
-    );
-  }
+BoxDecoration cardBox({
+  Color color = AppColors.surface,
+  Color border = AppColors.border,
+  double radius = 16,
+}) {
+  return BoxDecoration(
+    color: color,
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(color: border),
+  );
 }
