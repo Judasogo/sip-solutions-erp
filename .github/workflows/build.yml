@@ -33,7 +33,10 @@ jobs:
       - name: Instalar dependencias
         run: flutter pub get
 
-      - name: Compilar APK en Release
+      - name: Fallo antes de
+run: flutter analyze --no-fatal-infos
+
+- name: Compilar APK en Release
 
         run: flutter build apk --release --no-shrink
 
