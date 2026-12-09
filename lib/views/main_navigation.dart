@@ -18,10 +18,19 @@ class MainNavigationScreen extends StatefulWidget {
 class _MainNavigationScreenState extends State<MainNavigationScreen> {
   int _tabIndex = 0;
   String _perfil = 'Administrador';
+  String _operacionModo = 'VENTA';
   int _tick = 0;
 
   void _refreshAll() => setState(() => _tick++);
   void _goTab(int index) => setState(() => _tabIndex = index);
+
+  void _abrirOperacion(String modo) {
+    setState(() {
+      _operacionModo = modo;
+      _tabIndex = 1;
+      _tick++;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,10 +48,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
           });
         },
         onNavigateTab: _goTab,
+        onQuickOperacion: _abrirOperacion,
         onRefresh: _refreshAll,
       ),
       FormScreen(
-        key: ValueKey('form_$_tick'),
+        key: ValueKey('form_${_operacionModo}_$_tick'),
+        initialModo: _operacionModo,
         onChanged: _refreshAll,
         onGoTab: _goTab,
       ),
