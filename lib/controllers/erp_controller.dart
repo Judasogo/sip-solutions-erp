@@ -108,6 +108,8 @@ class ErpController {
 
   Future<int> addContacto(ContactModel contact) => _db.insertContact(contact);
 
+  Future<void> editContacto(ContactModel contact) => _db.updateContact(contact);
+
   Future<void> removeContacto(int id) => _db.deleteContact(id);
 
   Future<List<TransactionModel>> getMovimientos({String? tipo}) => _db.getTransactions(tipo: tipo);
