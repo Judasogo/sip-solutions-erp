@@ -118,7 +118,6 @@ class _CobrosViewState extends State<CobrosView> {
           ),
           const SizedBox(height: 12),
 
-          // Tarjeta ejecutiva de saldo pendiente
           Container(
             width: double.infinity,
             padding: const EdgeInsets.all(14),
@@ -177,7 +176,6 @@ class _CobrosViewState extends State<CobrosView> {
           ),
           const SizedBox(height: 10),
 
-          // Ordenación y buscador
           Row(
             children: [
               ChoiceChip(
@@ -228,6 +226,8 @@ class _CobrosViewState extends State<CobrosView> {
                         itemCount: visibles.length,
                         itemBuilder: (ctx, i) {
                           final m = visibles[i];
+                          final unitConIva = m.cantidad > 0 ? (m.totalConIva / m.cantidad) : 0.0;
+
                           return Container(
                             margin: const EdgeInsets.only(bottom: 10),
                             padding: const EdgeInsets.all(14),
@@ -281,7 +281,7 @@ class _CobrosViewState extends State<CobrosView> {
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
                                     Text(
-                                      'Unit.: ${fmtEuro(m.precioUnitarioConIva)}',
+                                      'Unit.: ${fmtEuro(unitConIva)}',
                                       style: const TextStyle(fontSize: 11, color: AppColors.textMuted),
                                     ),
                                     ElevatedButton.icon(
