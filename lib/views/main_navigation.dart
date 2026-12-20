@@ -62,12 +62,12 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         onChanged: _refreshAll,
         onGoTab: _goTab,
       ),
-      if (esAdmin) ...[
+            if (esAdmin) ...[
         CobrosView(key: ValueKey('cobros_$_tick'), onChanged: _refreshAll),
-        KardexView(key: ValueKey('kardex_$_tick')),onChanged: _refreshAll),
+        KardexView(key: ValueKey('kardex_$_tick'), onChanged: _refreshAll),
         ClientesView(key: ValueKey('clientes_$_tick')),
       ],
-    ], 
+
 
     final activePage = safeIndex < pages.length ? pages[safeIndex] : pages.first;
 
