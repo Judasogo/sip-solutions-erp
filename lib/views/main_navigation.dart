@@ -67,7 +67,7 @@ class _MainNavigationScreenState extends State<MainNavigationScreen> {
         KardexView(key: ValueKey('kardex_$_tick')),onChanged: _refreshAll),
         ClientesView(key: ValueKey('clientes_$_tick')),
       ],
-    ];
+    ], 
 
     final activePage = safeIndex < pages.length ? pages[safeIndex] : pages.first;
 
