@@ -1,4 +1,4 @@
-package com.example.erp_juan
+package com.sipsolutions.erp.erp_juan
 
 import io.flutter.embedding.android.FlutterActivity
 
