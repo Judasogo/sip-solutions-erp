@@ -6,31 +6,6 @@ on:
     branches: [ main ]
 
 jobs:
-  generate-android:
-    if: github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          flutter-version: '3.50.3'
-          channel: stable
-          cache: true
-
-      - name: Generate Android platform
-        run: flutter create --platforms=android .
-
-      - name: Upload Android platform artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: erp-juan-android-platform
-          path: android/
-          if-no-files-found: error
-
   build:
     runs-on: ubuntu-latest
 
