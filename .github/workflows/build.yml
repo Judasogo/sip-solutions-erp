@@ -1,50 +1,43 @@
 name: Build Android APK
 
 on:
+  workflow_dispatch:
   push:
-    branches: [ "main" ]
+    branches: [ main ]
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
-          distribution: 'zulu'
+          distribution: temurin
           java-version: '17'
 
-      - name: Set up Flutter
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          flutter-version: '3.x'
-          channel: 'stable'
+          flutter-version: '3.50.3'
+          channel: stable
           cache: true
 
-      - name: Inicializar plataforma Android
-        run: |
-          flutter create . --platforms=android --org com.sip.erp
-          echo "ndk.dir=$ANDROID_NDK_LATEST_HOME" >> android/local.properties
-
-      - name: Instalar dependencias
+      - name: Install dependencies
         run: flutter pub get
 
-      - name: Analizar código
-        run: flutter analyze lib --no-fatal-infos --no-fatal-warnings | grep -E "error •" || true
+      - name: Analyze project
+        run: flutter analyze
 
-      - name: Compilar APK en Release
-        run: flutter build apk --release --no-shrink
+      - name: Build Release APK
+        run: flutter build apk --release
 
-      - name: Renombrar APK resultante
-        run: |
-          cp build/app/outputs/flutter-apk/app-release.apk "build/app/outputs/flutter-apk/ERP_Juan_v1.1.apk"
-
-      - name: Subir Artifact del APK
+      - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ERP_Juan_v1.2.apk
-          path: build/app/outputs/flutter-apk/ERP_Juan_v1.1.apk
+          name: erp-juan-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
