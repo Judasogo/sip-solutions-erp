@@ -1,0 +1,22 @@
+name: Generate Android Folder
+
+on:
+  workflow_dispatch:
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+      - name: Scaffold android directory
+        run: flutter create --platforms=android --org com.sipsolutions.erp .
+      - name: Pack android folder
+        run: tar -czf android-scaffold.tar.gz android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-scaffold
+          path: android-scaffold.tar.gz
