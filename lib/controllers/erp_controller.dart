@@ -1,4 +1,5 @@
 import '../database/database_helper.dart';
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 
@@ -19,11 +20,17 @@ class ErpController {
     required double pvpConIva,
     required double colaboradorConIva,
   }) {
+    _validarProducto(
+      nombre: nombre,
+      stock: stock,
+      stockMinimo: stockMinimo,
+      precios: [costeConIva, pvpConIva, colaboradorConIva],
+    );
     final product = Product(
       nombre: nombre.trim(),
       proveedor: proveedor.trim(),
-      stock: stock < 0 ? 0 : stock,
-      stockMinimo: stockMinimo < 0 ? 0 : stockMinimo,
+      stock: stock,
+      stockMinimo: stockMinimo,
       costeBase: sinIva(costeConIva),
       precioPvpBase: sinIva(pvpConIva),
       precioColaboradorBase: sinIva(colaboradorConIva),
@@ -41,17 +48,37 @@ class ErpController {
     required double pvpConIva,
     required double colaboradorConIva,
   }) {
+    _validarProducto(
+      nombre: nombre,
+      stock: stock,
+      stockMinimo: stockMinimo,
+      precios: [costeConIva, pvpConIva, colaboradorConIva],
+    );
     final product = Product(
       id: id,
       nombre: nombre.trim(),
       proveedor: proveedor.trim(),
-      stock: stock < 0 ? 0 : stock,
-      stockMinimo: stockMinimo < 0 ? 0 : stockMinimo,
+      stock: stock,
+      stockMinimo: stockMinimo,
       costeBase: sinIva(costeConIva),
       precioPvpBase: sinIva(pvpConIva),
       precioColaboradorBase: sinIva(colaboradorConIva),
     );
     return _db.updateProduct(product);
+  }
+
+  void _validarProducto({
+    required String nombre,
+    required int stock,
+    required int stockMinimo,
+    required List<double> precios,
+  }) {
+    if (nombre.trim().isEmpty) throw ArgumentError('El nombre del producto es obligatorio');
+    if (stock < 0) throw ArgumentError.value(stock, 'stock', 'No puede ser negativo');
+    if (stockMinimo < 0) throw ArgumentError.value(stockMinimo, 'stockMinimo', 'No puede ser negativo');
+    if (precios.any((precio) => !precio.isFinite || precio < 0)) {
+      throw ArgumentError('Los precios deben ser números válidos no negativos');
+    }
   }
 
   Future<void> removeProduct(int id) => _db.deleteProduct(id);
@@ -121,7 +148,7 @@ class ErpController {
 
   Future<void> cobrarVenta(int movId) => _db.markAsPaid(movId);
 
-  Future<DashboardSummary> getDashboardSummary({String periodo = 'Este mes'}) async {
+  Future<DashboardData> getDashboardData({String periodo = 'Este mes'}) async {
     final productos = await getProducts();
     final movimientos = await getMovimientos();
 
@@ -141,7 +168,7 @@ class ErpController {
     bool dentroPeriodo(String iso) {
       if (desde == null) return true;
       final dt = DateTime.tryParse(iso);
-      if (dt == null) return true;
+      if (dt == null) return false;
       return !dt.isBefore(desde);
     }
 
@@ -169,7 +196,8 @@ class ErpController {
       if (m.isVenta) {
         ventasCount++;
         ingresos += m.totalConIva;
-        final costeProd = prodMap[m.productoId]?.costeConIva ?? 0.0;
+        final costeBase = m.costeUnitarioBase ?? prodMap[m.productoId]?.costeBase ?? 0.0;
+        final costeProd = conIva(costeBase);
         margen += (m.totalConIva - (costeProd * m.cantidad));
       } else if (m.isCompra) {
         comprasCount++;
@@ -184,7 +212,7 @@ class ErpController {
       if (p.esStockBajo) bajos++;
     }
 
-    return DashboardSummary(
+    final summary = DashboardSummary(
       porCobrarConIva: porCobrar,
       ingresosConIva: ingresos,
       comprasConIva: compras,
@@ -195,5 +223,10 @@ class ErpController {
       comprasCount: comprasCount,
       pendientes: pendientes,
     );
+    return DashboardData(summary: summary, movimientos: movimientos);
+  }
+
+  Future<DashboardSummary> getDashboardSummary({String periodo = 'Este mes'}) async {
+    return (await getDashboardData(periodo: periodo)).summary;
   }
 }

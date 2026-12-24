@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
-import '../models/product.dart';
+import '../models/money.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
 
@@ -22,6 +22,7 @@ class _KardexViewState extends State<KardexView> {
   String _query = '';
   List<TransactionModel> _movimientos = [];
   bool _cargando = true;
+  String? _error;
 
   @override
   void initState() {
@@ -31,12 +32,21 @@ class _KardexViewState extends State<KardexView> {
 
   Future<void> _cargar() async {
     final tipoParam = _filtroTipo == 'TODOS' ? null : _filtroTipo;
-    final rows = await ErpController.instance.getMovimientos(tipo: tipoParam);
-    if (!mounted) return;
-    setState(() {
-      _movimientos = rows;
-      _cargando = false;
-    });
+    try {
+      final rows = await ErpController.instance.getMovimientos(tipo: tipoParam);
+      if (!mounted) return;
+      setState(() {
+        _movimientos = rows;
+        _error = null;
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _cargando = false;
+      });
+    }
   }
 
   Future<void> _revertirMovimiento(TransactionModel mov) async {
@@ -49,9 +59,9 @@ class _KardexViewState extends State<KardexView> {
         backgroundColor: AppColors.surface,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Anular movimiento'),
-        content: Text(
-          '¿Revertir ${mov.tipo.toLowerCase()} de ${mov.cantidad} uds de "${mov.productoNombre}"? Se ajustará el stock automáticamente.',
-        ),
+        content: Text(mov.isAjuste
+            ? '¿Deshacer el ajuste de ${mov.cantidad > 0 ? '+' : ''}${mov.cantidad} uds de "${mov.productoNombre}"?'
+            : '¿Revertir ${mov.tipo.toLowerCase()} de ${mov.cantidad} uds de "${mov.productoNombre}"? Se ajustará el stock automáticamente.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancelar')),
           ElevatedButton(
@@ -90,9 +100,20 @@ class _KardexViewState extends State<KardexView> {
   Future<void> _marcarCobrada(TransactionModel mov) async {
     final id = mov.id;
     if (id == null) return;
-    await ErpController.instance.cobrarVenta(id);
-    await _cargar();
-    widget.onChanged?.call();
+    try {
+      await ErpController.instance.cobrarVenta(id);
+      await _cargar();
+      widget.onChanged?.call();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Bad state: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -159,9 +180,11 @@ class _KardexViewState extends State<KardexView> {
           ),
           const SizedBox(height: 10),
 
-          Row(
-            children: [
-              for (final tipo in const ['TODOS', 'VENTA', 'COMPRA']) ...[
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final tipo in const ['TODOS', 'VENTA', 'COMPRA', 'AJUSTE']) ...[
                 ChoiceChip(
                   label: Text(tipo, style: const TextStyle(fontSize: 12)),
                   selected: _filtroTipo == tipo,
@@ -174,8 +197,9 @@ class _KardexViewState extends State<KardexView> {
                   },
                 ),
                 const SizedBox(width: 8),
+                ],
               ],
-            ],
+            ),
           ),
           const SizedBox(height: 8),
           TextField(
@@ -190,7 +214,17 @@ class _KardexViewState extends State<KardexView> {
           Expanded(
             child: _cargando
                 ? const Center(child: CircularProgressIndicator())
-                : visibles.isEmpty
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Error al cargar movimientos: $_error'),
+                            TextButton(onPressed: _cargar, child: const Text('Intentar de nuevo')),
+                          ],
+                        ),
+                      )
+                    : visibles.isEmpty
                     ? const Center(
                         child: Text('No hay movimientos para el filtro actual.', style: TextStyle(color: AppColors.textMuted)),
                       )
@@ -199,8 +233,9 @@ class _KardexViewState extends State<KardexView> {
                         itemBuilder: (ctx, i) {
                           final m = visibles[i];
                           final esVenta = m.isVenta;
+                          final esAjuste = m.isAjuste;
                           final colorTipo = esVenta ? AppColors.teal : AppColors.amber;
-                          final unitConIva = m.cantidad > 0 ? (m.totalConIva / m.cantidad) : 0.0;
+                          final unitConIva = m.cantidad != 0 ? (m.totalConIva / m.cantidad.abs()) : 0.0;
 
                           return Container(
                             margin: const EdgeInsets.only(bottom: 10),
@@ -226,7 +261,9 @@ class _KardexViewState extends State<KardexView> {
                                     const SizedBox(width: 8),
                                     Expanded(
                                       child: Text(
-                                        '${m.productoNombre} · x${m.cantidad}',
+                                        esAjuste
+                                            ? '${m.productoNombre} · ${m.cantidad > 0 ? '+' : ''}${m.cantidad} uds'
+                                            : '${m.productoNombre} · x${m.cantidad}',
                                         style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                                         overflow: TextOverflow.ellipsis,
                                       ),

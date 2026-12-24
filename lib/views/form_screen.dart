@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
 
 double parseEuro(String raw) {
   final cleaned = raw.trim().replaceAll('€', '').replaceAll(' ', '').replaceAll(',', '.');
-  return double.tryParse(cleaned) ?? 0.0;
+  final value = double.tryParse(cleaned);
+  return value != null && value.isFinite ? value : 0.0;
 }
 
 class FormScreen extends StatefulWidget {
@@ -40,6 +42,8 @@ class _FormScreenState extends State<FormScreen> {
   int? _contactoId;
   bool _pagadoEnActo = true;
   bool _procesando = false;
+  int _loadGeneration = 0;
+  String? _loadError;
   String? _feedback;
 
   @override
@@ -74,29 +78,50 @@ class _FormScreenState extends State<FormScreen> {
   }
 
   Future<void> _cargarDatos() async {
-    final prods = await ErpController.instance.getProducts();
-    final contactos = _esVenta
-        ? await ErpController.instance.getContactosParaVentas()
-        : await ErpController.instance.getProveedoresParaCompras();
-    final movs = await ErpController.instance.getMovimientos(tipo: _modo);
+    final generation = ++_loadGeneration;
+    final modo = _modo;
+    try {
+      final prods = await ErpController.instance.getProducts();
+      final contactos = modo == 'VENTA'
+          ? await ErpController.instance.getContactosParaVentas()
+          : await ErpController.instance.getProveedoresParaCompras();
+      final movs = await ErpController.instance.getMovimientos(tipo: modo);
 
-    if (!mounted) return;
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _productos = prods;
+        _contactosFiltrados = contactos;
+        _recientes = movs.take(6).toList();
+        _loadError = null;
+
+        final filtro = _filtroProdCtrl.text.trim().toLowerCase();
+        final visibles = filtro.isEmpty ? _productos : _productos.where((p) => p.nombre.toLowerCase().contains(filtro));
+        if (!visibles.any((p) => p.id == _productoId)) {
+          _productoId = visibles.isEmpty ? null : visibles.first.id;
+        }
+
+        if (_contactoId != null && !_contactosFiltrados.any((c) => c.id == _contactoId)) {
+          _contactoId = null;
+        }
+        _recalcularPrecioUnitario();
+      });
+    } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _loadError = e.toString());
+    }
+  }
+
+  void _filtrarProductos(String value) {
+    final filtro = value.trim().toLowerCase();
+    final visibles = filtro.isEmpty
+        ? _productos
+        : _productos.where((p) => p.nombre.toLowerCase().contains(filtro)).toList();
+
     setState(() {
-      _productos = prods;
-      _contactosFiltrados = contactos;
-      _recientes = movs.take(6).toList();
-
-      if (_productoId != null && !_productos.any((p) => p.id == _productoId)) {
-        _productoId = null;
+      if (!visibles.any((p) => p.id == _productoId)) {
+        _productoId = visibles.isEmpty ? null : visibles.first.id;
+        _recalcularPrecioUnitario();
       }
-      if (_productoId == null && _productos.isNotEmpty) {
-        _productoId = _productos.first.id;
-      }
-
-      if (_contactoId != null && !_contactosFiltrados.any((c) => c.id == _contactoId)) {
-        _contactoId = null;
-      }
-      _recalcularPrecioUnitario();
     });
   }
 
@@ -106,6 +131,7 @@ class _FormScreenState extends State<FormScreen> {
       _modo = nuevoModo;
       _contactoId = null;
       _feedback = null;
+      _loadError = null;
     });
     _cargarDatos();
   }
@@ -294,6 +320,17 @@ class _FormScreenState extends State<FormScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
+        if (_loadError != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: AppColors.danger.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.danger.withValues(alpha: 0.5)),
+            ),
+            child: Text('Error al cargar los datos: $_loadError', style: const TextStyle(color: Colors.white)),
+          ),
         Row(
           children: [
             const Expanded(
@@ -439,7 +476,7 @@ class _FormScreenState extends State<FormScreen> {
                 if (_productos.length > 5) ...[
                   TextField(
                     controller: _filtroProdCtrl,
-                    onChanged: (_) => setState(() {}),
+                    onChanged: _filtrarProductos,
                     decoration: uiInput(
                       hint: 'Filtrar producto por nombre...',
                       prefixIcon: const Icon(Icons.search, size: 18),
@@ -595,7 +632,7 @@ class _FormScreenState extends State<FormScreen> {
                       foregroundColor: Colors.black,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: (_procesando || _productos.isEmpty) ? null : _registrarOperacion,
+                    onPressed: (_procesando || prodActual == null) ? null : _registrarOperacion,
                     icon: Icon(_esVenta ? Icons.check_circle_outline : Icons.inventory_2_outlined),
                     label: Text(
                       _esVenta ? 'Confirmar Venta (IVA inc.)' : 'Confirmar Compra (IVA inc.)',

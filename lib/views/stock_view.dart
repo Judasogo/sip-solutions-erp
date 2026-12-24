@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
+import '../models/money.dart';
 import '../models/product.dart';
 import 'generic_module_view.dart';
 
-double _parseEuroStock(String raw) {
+double? _parseEuroStock(String raw) {
   final cleaned = raw.trim().replaceAll('€', '').replaceAll(' ', '').replaceAll(',', '.');
-  return double.tryParse(cleaned) ?? 0.0;
+  final value = double.tryParse(cleaned);
+  return value != null && value.isFinite ? value : null;
 }
 
 class StockView extends StatefulWidget {
@@ -28,6 +30,7 @@ class _StockViewState extends State<StockView> {
   String _query = '';
   bool _soloStockBajo = false;
   bool _cargando = true;
+  String? _error;
 
   @override
   void initState() {
@@ -36,12 +39,21 @@ class _StockViewState extends State<StockView> {
   }
 
   Future<void> _cargar() async {
-    final list = await ErpController.instance.getProducts();
-    if (!mounted) return;
-    setState(() {
-      _productos = list;
-      _cargando = false;
-    });
+    try {
+      final list = await ErpController.instance.getProducts();
+      if (!mounted) return;
+      setState(() {
+        _productos = list;
+        _error = null;
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _cargando = false;
+      });
+    }
   }
 
   Future<void> _reponerAlMinimo(Product p) async {
@@ -90,8 +102,8 @@ class _StockViewState extends State<StockView> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlg) {
-          final costeVal = _parseEuroStock(costeCtrl.text);
-          final pvpVal = _parseEuroStock(pvpCtrl.text);
+          final costeVal = _parseEuroStock(costeCtrl.text) ?? 0.0;
+          final pvpVal = _parseEuroStock(pvpCtrl.text) ?? 0.0;
           final margenUnit = pvpVal - costeVal;
 
           return AlertDialog(
@@ -201,34 +213,63 @@ class _StockViewState extends State<StockView> {
                   final nombre = nombreCtrl.text.trim();
                   if (nombre.isEmpty) return;
 
-                  final stock = int.tryParse(stockCtrl.text.trim()) ?? 0;
-                  final stockMin = int.tryParse(minCtrl.text.trim()) ?? 5;
+                  final stock = int.tryParse(stockCtrl.text.trim());
+                  final stockMin = int.tryParse(minCtrl.text.trim());
                   final coste = _parseEuroStock(costeCtrl.text);
                   final pvp = _parseEuroStock(pvpCtrl.text);
                   final colabRaw = _parseEuroStock(colabCtrl.text);
+                  if (stock == null ||
+                      stock < 0 ||
+                      stockMin == null ||
+                      stockMin < 0 ||
+                      coste == null ||
+                      coste < 0 ||
+                      pvp == null ||
+                      pvp < 0 ||
+                      colabRaw == null ||
+                      colabRaw < 0) {
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Revisa stock y precios: deben ser números válidos no negativos.'),
+                        backgroundColor: AppColors.danger,
+                      ),
+                    );
+                    return;
+                  }
                   final colab = colabRaw > 0 ? colabRaw : pvp;
 
-                  if (isEdit && existente.id != null) {
-                    await ErpController.instance.editProductConIva(
-                      id: existente.id!,
-                      nombre: nombre,
-                      proveedor: provCtrl.text.trim(),
-                      stock: stock,
-                      stockMinimo: stockMin,
-                      costeConIva: coste,
-                      pvpConIva: pvp,
-                      colaboradorConIva: colab,
+                  try {
+                    if (isEdit && existente.id != null) {
+                      await ErpController.instance.editProductConIva(
+                        id: existente.id!,
+                        nombre: nombre,
+                        proveedor: provCtrl.text.trim(),
+                        stock: stock,
+                        stockMinimo: stockMin,
+                        costeConIva: coste,
+                        pvpConIva: pvp,
+                        colaboradorConIva: colab,
+                      );
+                    } else {
+                      await ErpController.instance.addProductConIva(
+                        nombre: nombre,
+                        proveedor: provCtrl.text.trim(),
+                        stock: stock,
+                        stockMinimo: stockMin,
+                        costeConIva: coste,
+                        pvpConIva: pvp,
+                        colaboradorConIva: colab,
+                      );
+                    }
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      SnackBar(
+                        content: Text(e.toString().replaceFirst('Invalid argument(s): ', '')),
+                        backgroundColor: AppColors.danger,
+                      ),
                     );
-                  } else {
-                    await ErpController.instance.addProductConIva(
-                      nombre: nombre,
-                      proveedor: provCtrl.text.trim(),
-                      stock: stock,
-                      stockMinimo: stockMin,
-                      costeConIva: coste,
-                      pvpConIva: pvp,
-                      colaboradorConIva: colab,
-                    );
+                    return;
                   }
 
                   if (!context.mounted) return;
@@ -249,7 +290,15 @@ class _StockViewState extends State<StockView> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      nombreCtrl.dispose();
+      provCtrl.dispose();
+      stockCtrl.dispose();
+      minCtrl.dispose();
+      costeCtrl.dispose();
+      pvpCtrl.dispose();
+      colabCtrl.dispose();
+    });
   }
 
   Future<void> _confirmarEliminar(Product p) async {
@@ -370,6 +419,16 @@ class _StockViewState extends State<StockView> {
           Expanded(
             child: _cargando
                 ? const Center(child: CircularProgressIndicator())
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Error al cargar productos: $_error'),
+                            TextButton(onPressed: _cargar, child: const Text('Intentar de nuevo')),
+                          ],
+                        ),
+                      )
                 : visibles.isEmpty
                     ? Center(
                         child: Text(

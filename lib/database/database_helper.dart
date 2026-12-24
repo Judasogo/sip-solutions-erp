@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 
@@ -11,11 +12,23 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._init();
 
   static Database? _database;
+  static Future<Database>? _openingDatabase;
 
-  Future<Database> get database async {
-    if (_database != null) return _database!;
-    _database = await _initDB('erp_juan.db');
-    return _database!;
+  Future<Database> get database {
+    final openDatabase = _database;
+    if (openDatabase != null) return Future.value(openDatabase);
+    return _openingDatabase ??= _openAndCacheDatabase();
+  }
+
+  Future<Database> _openAndCacheDatabase() async {
+    try {
+      final opened = await _initDB('erp_juan.db');
+      _database = opened;
+      return opened;
+    } catch (_) {
+      _openingDatabase = null;
+      rethrow;
+    }
   }
 
   Future<Database> _initDB(String filePath) async {
@@ -62,6 +75,7 @@ class DatabaseHelper {
         contacto_id INTEGER,
         cantidad INTEGER NOT NULL,
         total REAL NOT NULL,
+        coste_unitario REAL,
         estado_pago TEXT NOT NULL,
         fecha TEXT NOT NULL
       )
@@ -83,6 +97,11 @@ class DatabaseHelper {
     if (!colsCli.any((c) => c['name'] == 'rol')) {
       await db.execute("ALTER TABLE clientes ADD COLUMN rol TEXT DEFAULT 'N/A'");
     }
+
+    final colsMovs = await db.rawQuery('PRAGMA table_info(movimientos)');
+    if (!colsMovs.any((c) => c['name'] == 'coste_unitario')) {
+      await db.execute('ALTER TABLE movimientos ADD COLUMN coste_unitario REAL');
+    }
   }
 
   Future<List<Product>> getProducts() async {
@@ -102,6 +121,7 @@ class DatabaseHelper {
           'contacto_id': null,
           'cantidad': product.stock,
           'total': product.stock * product.costeConIva,
+          'coste_unitario': product.costeBase,
           'estado_pago': 'Pagado',
           'fecha': DateTime.now().toIso8601String(),
         });
@@ -113,12 +133,26 @@ class DatabaseHelper {
   Future<void> updateProduct(Product product) async {
     if (product.id == null) return;
     final db = await database;
-    await db.update(
-      'productos',
-      product.toMap(),
-      where: 'id = ?',
-      whereArgs: [product.id],
-    );
+    await db.transaction((txn) async {
+      final rows = await txn.query('productos', where: 'id = ?', whereArgs: [product.id], limit: 1);
+      if (rows.isEmpty) throw StateError('Producto no encontrado');
+      final anterior = Product.fromMap(rows.first);
+      await txn.update('productos', product.toMap(), where: 'id = ?', whereArgs: [product.id]);
+
+      final diferenciaStock = product.stock - anterior.stock;
+      if (diferenciaStock != 0) {
+        await txn.insert('movimientos', {
+          'tipo': 'AJUSTE',
+          'producto_id': product.id,
+          'contacto_id': null,
+          'cantidad': diferenciaStock,
+          'total': diferenciaStock.abs() * product.costeConIva,
+          'coste_unitario': product.costeBase,
+          'estado_pago': 'Pagado',
+          'fecha': DateTime.now().toIso8601String(),
+        });
+      }
+    });
   }
 
   Future<void> deleteProduct(int id) async {
@@ -133,6 +167,7 @@ class DatabaseHelper {
     required String estadoPago,
     int? contactoId,
   }) async {
+    _validateOperation(cantidad: cantidad, precioUnitarioConIva: precioUnitarioConIva, estadoPago: estadoPago);
     final db = await database;
     final totalConIva = cantidad * precioUnitarioConIva;
 
@@ -154,6 +189,7 @@ class DatabaseHelper {
         'contacto_id': contactoId,
         'cantidad': cantidad,
         'total': totalConIva,
+        'coste_unitario': prod.costeBase,
         'estado_pago': estadoPago,
         'fecha': DateTime.now().toIso8601String(),
       });
@@ -175,6 +211,7 @@ class DatabaseHelper {
     int? proveedorId,
     String? proveedorNombre,
   }) async {
+    _validateOperation(cantidad: cantidad, precioUnitarioConIva: costeUnitarioConIva, estadoPago: estadoPago);
     final db = await database;
     final totalConIva = cantidad * costeUnitarioConIva;
     final costeBase = sinIva(costeUnitarioConIva);
@@ -200,6 +237,7 @@ class DatabaseHelper {
         'contacto_id': proveedorId,
         'cantidad': cantidad,
         'total': totalConIva,
+        'coste_unitario': costeBase,
         'estado_pago': estadoPago,
         'fecha': DateTime.now().toIso8601String(),
       });
@@ -220,6 +258,7 @@ class DatabaseHelper {
       if (rows.isEmpty) throw Exception('Producto no encontrado');
       final prod = Product.fromMap(rows.first);
       final faltan = prod.faltanteMinimo;
+      if (faltan == 0) throw StateError('El producto ya está en el mínimo de stock o por encima');
       final nuevoStock = prod.stock + faltan;
       final totalConIva = faltan * prod.costeConIva;
 
@@ -230,6 +269,7 @@ class DatabaseHelper {
         'contacto_id': null,
         'cantidad': faltan,
         'total': totalConIva,
+        'coste_unitario': prod.costeBase,
         'estado_pago': 'Pagado',
         'fecha': DateTime.now().toIso8601String(),
       });
@@ -251,13 +291,18 @@ class DatabaseHelper {
       if (rows.isEmpty) return;
       final mov = TransactionModel.fromMap(rows.first);
 
-      if (mov.productoId != null && mov.cantidad > 0) {
+      if (mov.productoId != null) {
         final pRows = await txn.query('productos', where: 'id = ?', whereArgs: [mov.productoId], limit: 1);
-        if (pRows.isNotEmpty) {
+        if (pRows.isNotEmpty && (mov.isVenta || mov.isCompra || mov.isAjuste)) {
           final prod = Product.fromMap(pRows.first);
-          final nuevoStock = mov.isVenta
-              ? prod.stock + mov.cantidad
-              : ((prod.stock - mov.cantidad) < 0 ? 0 : prod.stock - mov.cantidad);
+          if (!mov.isAjuste && mov.cantidad < 0) {
+            throw StateError('El movimiento tiene una cantidad inválida');
+          }
+          final nuevoStock = mov.isVenta ? prod.stock + mov.cantidad : prod.stock - mov.cantidad;
+          if (nuevoStock < 0) {
+            final motivo = mov.isCompra ? 'la compra' : 'el ajuste';
+            throw StateError('No se puede anular $motivo: el stock actual ya no alcanza');
+          }
           await txn.update('productos', {'stock': nuevoStock}, where: 'id = ?', whereArgs: [prod.id]);
         }
       }
@@ -353,11 +398,26 @@ class DatabaseHelper {
 
   Future<void> markAsPaid(int movId) async {
     final db = await database;
-    await db.update(
+    final updated = await db.update(
       'movimientos',
       {'estado_pago': 'Pagado'},
-      where: 'id = ?',
-      whereArgs: [movId],
+      where: 'id = ? AND tipo = ?',
+      whereArgs: [movId, 'VENTA'],
     );
+    if (updated == 0) throw StateError('Venta pendiente no encontrada');
+  }
+
+  void _validateOperation({
+    required int cantidad,
+    required double precioUnitarioConIva,
+    required String estadoPago,
+  }) {
+    if (cantidad <= 0) throw ArgumentError.value(cantidad, 'cantidad', 'Debe ser mayor que cero');
+    if (!precioUnitarioConIva.isFinite || precioUnitarioConIva <= 0) {
+      throw ArgumentError.value(precioUnitarioConIva, 'precioUnitarioConIva', 'Debe ser un importe válido mayor que cero');
+    }
+    if (estadoPago != 'Pagado' && estadoPago != 'Pendiente') {
+      throw ArgumentError.value(estadoPago, 'estadoPago', 'Estado de pago no válido');
+    }
   }
 }

@@ -1,15 +1,4 @@
-const double kIvaRate = 0.21;
-
-double conIva(num base) => base.toDouble() * (1.0 + kIvaRate);
-double sinIva(num totalConIva) => totalConIva.toDouble() / (1.0 + kIvaRate);
-double ivaDeTotal(num totalConIva) => totalConIva.toDouble() - sinIva(totalConIva);
-
-String fmtEuro(num value, {bool decimals = true}) {
-  final fixed = decimals
-      ? value.toDouble().toStringAsFixed(2)
-      : value.toDouble().toStringAsFixed(0);
-  return '${fixed.replaceAll('.', ',')} €';
-}
+import 'money.dart';
 
 class Product {
   final int? id;
@@ -35,8 +24,8 @@ class Product {
   double get costeConIva => conIva(costeBase);
   double get pvpConIva => conIva(precioPvpBase);
   double get colaboradorConIva => conIva(precioColaboradorBase);
-  bool get esStockBajo => stock <= stockMinimo;
-  int get faltanteMinimo => (stockMinimo - stock) > 0 ? (stockMinimo - stock) : 1;
+  bool get esStockBajo => stock < stockMinimo;
+  int get faltanteMinimo => stockMinimo > stock ? stockMinimo - stock : 0;
 
   double get margenPctConIva =>
       pvpConIva > 0 ? (((pvpConIva - costeConIva) / pvpConIva) * 100.0) : 0.0;

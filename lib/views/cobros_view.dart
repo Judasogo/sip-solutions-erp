@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
-import '../models/product.dart';
+import '../models/money.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
 
@@ -22,6 +22,7 @@ class _CobrosViewState extends State<CobrosView> {
   String _query = '';
   bool _ordenMayorImporte = true;
   bool _cargando = true;
+  String? _error;
 
   @override
   void initState() {
@@ -30,12 +31,21 @@ class _CobrosViewState extends State<CobrosView> {
   }
 
   Future<void> _cargar() async {
-    final list = await ErpController.instance.getCobrosPendientes();
-    if (!mounted) return;
-    setState(() {
-      _pendientes = list;
-      _cargando = false;
-    });
+    try {
+      final list = await ErpController.instance.getCobrosPendientes();
+      if (!mounted) return;
+      setState(() {
+        _pendientes = list;
+        _error = null;
+        _cargando = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _cargando = false;
+      });
+    }
   }
 
   Future<void> _confirmarCobro(TransactionModel mov) async {
@@ -70,9 +80,20 @@ class _CobrosViewState extends State<CobrosView> {
 
     if (ok != true) return;
 
-    await ErpController.instance.cobrarVenta(id);
-    await _cargar();
-    widget.onChanged();
+    try {
+      await ErpController.instance.cobrarVenta(id);
+      await _cargar();
+      widget.onChanged();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString().replaceFirst('Bad state: ', '')),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+      return;
+    }
 
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -204,7 +225,17 @@ class _CobrosViewState extends State<CobrosView> {
           Expanded(
             child: _cargando
                 ? const Center(child: CircularProgressIndicator())
-                : visibles.isEmpty
+                : _error != null
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('Error al cargar cobros: $_error'),
+                            TextButton(onPressed: _cargar, child: const Text('Intentar de nuevo')),
+                          ],
+                        ),
+                      )
+                    : visibles.isEmpty
                     ? Center(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
