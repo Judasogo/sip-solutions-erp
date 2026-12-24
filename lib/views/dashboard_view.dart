@@ -1,19 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
-import '../models/product.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
-
-class _DashboardBundle {
-  final DashboardSummary summary;
-  final List<TransactionModel> movimientos;
-
-  const _DashboardBundle({
-    required this.summary,
-    required this.movimientos,
-  });
-}
 
 class DashboardView extends StatefulWidget {
   final String perfil;
@@ -36,10 +25,18 @@ class DashboardView extends StatefulWidget {
 }
 
 class _DashboardViewState extends State<DashboardView> {
-  Future<_DashboardBundle> _cargarDashboardCompleto() async {
-    final summary = await ErpController.instance.getDashboardSummary(periodo: 'Este mes');
-    final movimientos = await ErpController.instance.getMovimientos();
-    return _DashboardBundle(summary: summary, movimientos: movimientos);
+  late Future<DashboardData> _dashboard;
+
+  @override
+  void initState() {
+    super.initState();
+    _dashboard = ErpController.instance.getDashboardData(periodo: 'Este mes');
+  }
+
+  Future<void> _recargar() async {
+    final request = ErpController.instance.getDashboardData(periodo: 'Este mes');
+    setState(() => _dashboard = request);
+    await request;
   }
 
   List<_MonthlyPoint> _calcularSerieMensual(List<TransactionModel> movimientos) {
@@ -66,17 +63,37 @@ class _DashboardViewState extends State<DashboardView> {
   Widget build(BuildContext context) {
     final esAdmin = widget.perfil == 'Administrador';
 
-    return FutureBuilder<_DashboardBundle>(
-      future: _cargarDashboardCompleto(),
+    return FutureBuilder<DashboardData>(
+      future: _dashboard,
       builder: (context, snapshot) {
-        final bundle = snapshot.data;
-        final d = bundle?.summary ?? const DashboardSummary();
-        final movimientos = bundle?.movimientos ?? const <TransactionModel>[];
+        if (snapshot.hasError) {
+          return RefreshIndicator(
+            onRefresh: _recargar,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                const SizedBox(height: 180),
+                const Center(child: Text('No se pudo cargar el panel.')),
+                Center(
+                  child: TextButton(
+                    onPressed: _recargar,
+                    child: const Text('Intentar de nuevo'),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        if (!snapshot.hasData) {
+          return const Center(child: CircularProgressIndicator());
+        }
+
+        final d = snapshot.data!.summary;
+        final movimientos = snapshot.data!.movimientos;
         final serieMensual = _calcularSerieMensual(movimientos);
 
-
         return RefreshIndicator(
-          onRefresh: () async => widget.onRefresh(),
+          onRefresh: _recargar,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [

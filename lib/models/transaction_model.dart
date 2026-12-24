@@ -50,6 +50,7 @@ class TransactionModel {
   final int? contactoId;
   final int cantidad;
   final double totalConIva;
+  final double? costeUnitarioBase;
   final String estadoPago; // 'Pagado' | 'Pendiente'
   final String fechaIso;
   final String productoNombre;
@@ -62,6 +63,7 @@ class TransactionModel {
     this.contactoId,
     required this.cantidad,
     required this.totalConIva,
+    this.costeUnitarioBase,
     required this.estadoPago,
     required this.fechaIso,
     this.productoNombre = 'General',
@@ -70,6 +72,7 @@ class TransactionModel {
 
   bool get isVenta => tipo == 'VENTA';
   bool get isCompra => tipo == 'COMPRA';
+  bool get isAjuste => tipo == 'AJUSTE';
   bool get estaPendienteCobro => isVenta && estadoPago != 'Pagado';
   String get fechaCorta => fechaIso.split('T').first;
 
@@ -85,6 +88,7 @@ class TransactionModel {
       contactoId: map['contacto_id'] as int?,
       cantidad: (map['cantidad'] as int?) ?? 0,
       totalConIva: ((map['total'] as num?)?.toDouble() ?? 0.0),
+      costeUnitarioBase: (map['coste_unitario'] as num?)?.toDouble(),
       estadoPago: (map['estado_pago'] ?? 'Pagado').toString(),
       fechaIso: (map['fecha'] ?? '').toString(),
       productoNombre: productoNombre,
@@ -114,5 +118,15 @@ class DashboardSummary {
     this.ventasCount = 0,
     this.comprasCount = 0,
     this.pendientes = const [],
+  });
+}
+
+class DashboardData {
+  final DashboardSummary summary;
+  final List<TransactionModel> movimientos;
+
+  const DashboardData({
+    required this.summary,
+    required this.movimientos,
   });
 }

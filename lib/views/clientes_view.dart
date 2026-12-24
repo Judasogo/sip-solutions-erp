@@ -15,6 +15,8 @@ class _ClientesViewState extends State<ClientesView> {
   String _categoria = 'Todos';
   String _query = '';
   List<ContactModel> _contactos = [];
+  int _loadGeneration = 0;
+  String? _error;
 
   @override
   void initState() {
@@ -23,9 +25,18 @@ class _ClientesViewState extends State<ClientesView> {
   }
 
   Future<void> _cargar() async {
-    final rows = await ErpController.instance.getContactosAgenda(categoria: _categoria, query: _query);
-    if (!mounted) return;
-    setState(() => _contactos = rows);
+    final generation = ++_loadGeneration;
+    try {
+      final rows = await ErpController.instance.getContactosAgenda(categoria: _categoria, query: _query);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _contactos = rows;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _error = e.toString());
+    }
   }
 
   Color _badgeColor(String categoria) {
@@ -104,26 +115,37 @@ class _ClientesViewState extends State<ClientesView> {
                 final nombre = nomCtrl.text.trim();
                 if (nombre.isEmpty) return;
 
-                if (isEdit && existente.id != null) {
-                  await ErpController.instance.editContacto(
-                    ContactModel(
-                      id: existente.id,
-                      nombre: nombre,
-                      categoria: cat,
-                      telefono: telCtrl.text.trim(),
-                      notas: notasCtrl.text.trim(),
-                      rol: existente.rol,
+                try {
+                  if (isEdit && existente.id != null) {
+                    await ErpController.instance.editContacto(
+                      ContactModel(
+                        id: existente.id,
+                        nombre: nombre,
+                        categoria: cat,
+                        telefono: telCtrl.text.trim(),
+                        notas: notasCtrl.text.trim(),
+                        rol: existente.rol,
+                      ),
+                    );
+                  } else {
+                    await ErpController.instance.addContacto(
+                      ContactModel(
+                        nombre: nombre,
+                        categoria: cat,
+                        telefono: telCtrl.text.trim(),
+                        notas: notasCtrl.text.trim(),
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(this.context).showSnackBar(
+                    SnackBar(
+                      content: Text(e.toString()),
+                      backgroundColor: AppColors.danger,
                     ),
                   );
-                } else {
-                  await ErpController.instance.addContacto(
-                    ContactModel(
-                      nombre: nombre,
-                      categoria: cat,
-                      telefono: telCtrl.text.trim(),
-                      notas: notasCtrl.text.trim(),
-                    ),
-                  );
+                  return;
                 }
 
                 if (!context.mounted) return;
@@ -142,7 +164,28 @@ class _ClientesViewState extends State<ClientesView> {
           ],
         ),
       ),
-    );
+    ).whenComplete(() {
+      nomCtrl.dispose();
+      telCtrl.dispose();
+      notasCtrl.dispose();
+    });
+  }
+
+  Future<void> _eliminarContacto(ContactModel contacto) async {
+    final id = contacto.id;
+    if (id == null) return;
+    try {
+      await ErpController.instance.removeContacto(id);
+      await _cargar();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.toString()),
+          backgroundColor: AppColors.danger,
+        ),
+      );
+    }
   }
 
   @override
@@ -193,7 +236,9 @@ class _ClientesViewState extends State<ClientesView> {
           ),
           const SizedBox(height: 10),
           Expanded(
-            child: _contactos.isEmpty
+            child: _error != null
+                ? Center(child: Text('Error al cargar contactos: $_error'))
+                : _contactos.isEmpty
                 ? const Center(
                     child: Text('No hay contactos en esta categoría.', style: TextStyle(color: AppColors.textMuted)),
                   )
@@ -264,10 +309,7 @@ class _ClientesViewState extends State<ClientesView> {
                                   IconButton(
                                     visualDensity: VisualDensity.compact,
                                     icon: const Icon(Icons.delete_outline, color: AppColors.danger, size: 20),
-                                    onPressed: () async {
-                                      await ErpController.instance.removeContacto(c.id!);
-                                      await _cargar();
-                                    },
+                                    onPressed: () => _eliminarContacto(c),
                                   ),
                                 ],
                               ],

@@ -35,8 +35,8 @@ class Product {
   double get costeConIva => conIva(costeBase);
   double get pvpConIva => conIva(precioPvpBase);
   double get colaboradorConIva => conIva(precioColaboradorBase);
-  bool get esStockBajo => stock <= stockMinimo;
-  int get faltanteMinimo => (stockMinimo - stock) > 0 ? (stockMinimo - stock) : 1;
+  bool get esStockBajo => stock < stockMinimo;
+  int get faltanteMinimo => stockMinimo > stock ? stockMinimo - stock : 0;
 
   double get margenPctConIva =>
       pvpConIva > 0 ? (((pvpConIva - costeConIva) / pvpConIva) * 100.0) : 0.0;
