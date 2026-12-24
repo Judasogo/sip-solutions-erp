@@ -165,6 +165,82 @@ class ErpController {
       desde = DateTime(now.year, 1, 1);
     }
 
+  Future<void> registrarVentaMultiple({
+    required List<SaleLineItem> items,
+    required String contactoNombre,
+    required String estadoPago,
+    required String fechaIso,
+  }) async {
+    if (items.isEmpty) {
+      throw Exception('Añade al menos un producto a la venta.');
+    }
+
+    // Agrupar cantidades por producto por si el usuario repite el mismo ID en dos líneas.
+    final Map<int, int> demandaPorProducto = {};
+    for (final item in items) {
+      final prodId = item.product.id;
+      if (prodId == null) {
+        throw Exception('Hay un producto sin ID válido.');
+      }
+      if (item.cantidad <= 0) {
+        throw Exception('La cantidad de "${item.product.nombre}" debe ser mayor que 0.');
+      }
+      demandaPorProducto[prodId] = (demandaPorProducto[prodId] ?? 0) + item.cantidad;
+    }
+
+    final db = await database;
+    await db.transaction((txn) async {
+      final Map<int, int> stockActualPorId = {};
+
+      // 1) Validar stock de TODOS los productos antes de descontar nada.
+      for (final entry in demandaPorProducto.entries) {
+        final rows = await txn.query(
+          'products',
+          where: 'id = ?',
+          whereArgs: [entry.key],
+          limit: 1,
+        );
+        if (rows.isEmpty) {
+          throw Exception('Uno de los productos seleccionados ya no existe.');
+        }
+        final stockActual = (rows.first['stock'] as num?)?.toInt() ?? 0;
+        if (stockActual < entry.value) {
+          final nombre = (rows.first['nombre'] as String?) ?? 'Producto';
+          throw Exception(
+            'Stock insuficiente para "$nombre" (disponible: $stockActual, pedido: ${entry.value}).',
+          );
+        }
+        stockActualPorId[entry.key] = stockActual;
+      }
+
+      // 2) Descontar stock acumulado por producto.
+      for (final entry in demandaPorProducto.entries) {
+        final nuevoStock = stockActualPorId[entry.key]! - entry.value;
+        await txn.update(
+          'products',
+          {'stock': nuevoStock},
+          where: 'id = ?',
+          whereArgs: [entry.key],
+        );
+      }
+
+      // 3) Insertar cada línea en transactions_log (compatible con Kardex y Cobros).
+      final estadoNormalizado = estadoPago.toUpperCase();
+      for (final item in items) {
+        await txn.insert('transactions_log', {
+          'tipo': 'VENTA',
+          'producto_id': item.product.id,
+          'producto_nombre': item.product.nombre,
+          'contacto_nombre': contactoNombre.trim(),
+          'cantidad': item.cantidad,
+          'total_con_iva': item.subtotalConIva,
+          'estado_pago': estadoNormalizado,
+          'fecha_iso': fechaIso,
+        });
+      }
+    });
+  }
+
     bool dentroPeriodo(String iso) {
       if (desde == null) return true;
       final dt = DateTime.tryParse(iso);
