@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 

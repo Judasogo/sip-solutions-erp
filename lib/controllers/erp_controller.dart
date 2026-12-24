@@ -1,4 +1,5 @@
 import '../database/database_helper.dart';
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 

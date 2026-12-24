@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../controllers/erp_controller.dart';
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/transaction_model.dart';
 import 'generic_module_view.dart';
