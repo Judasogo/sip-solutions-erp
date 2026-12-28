@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../models/money.dart';
 import '../models/product.dart';
 import '../models/sale_line_item.dart';
 import 'generic_module_view.dart';
@@ -117,10 +118,14 @@ class _LineaCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final selectedId = item.product.id;
-    final currentValue = productos.any((p) => p.id == selectedId)
-        ? productos.firstWhere((p) => p.id == selectedId)
-        : productos.first;
+    Product? currentValue;
+    for (final producto in productos) {
+      if (producto.id == item.product.id) {
+        currentValue = producto;
+        break;
+      }
+    }
+    currentValue ??= productos.isEmpty ? null : productos.first;
 
     return Container(
       padding: const EdgeInsets.all(12),
