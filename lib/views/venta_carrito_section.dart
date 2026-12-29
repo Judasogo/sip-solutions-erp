@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../models/money.dart';
 import '../models/product.dart';
-import '../models/sale_line_item.dart';
 import 'generic_module_view.dart';
 
 class VentaCarritoSection extends StatelessWidget {
